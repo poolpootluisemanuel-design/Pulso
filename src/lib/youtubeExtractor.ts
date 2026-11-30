@@ -121,7 +121,11 @@ export function formatResolveDiagLine(): string {
       const ip = n.ipFamily ? ` · ip ${n.ipFamily}` : ''
       // P1.8: el audio pasa por el proxy local (la conexión del
       // resolver) en vez de directo a googlevideo.
-      const proxy = n.proxy ? ' · proxy local' : ''
+      // P1.10: «stream único» = el audio sale del stream vivo que
+      // abrió el resolver (misma conexión que verificó 206), sin
+      // fetch del proxy; «proxy local» = el proxy hace su propio
+      // fetch (P1.9, stream no disponible).
+      const proxy = n.singleStream ? ' · stream único' : n.proxy ? ' · proxy local' : ''
       phone = `Teléfono: ${n.cliente ?? 'ok'}${secs}${itag}${check}${hash}${ip}${proxy}`
       break
     }

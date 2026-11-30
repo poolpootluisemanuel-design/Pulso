@@ -37,6 +37,10 @@ export interface NativeResolvedAudio {
    *  Ausente si el proxy no se pudo levantar (plugin viejo o puerto
    *  no disponible): entonces se usa `url` como antes. */
   proxyUrl?: string
+  /** true si el audio va por el stream único que abrió el resolver
+   *  (P1.10): la misma conexión que verificó 206, sin fetch del
+   *  proxy. Ausente o false = fetch del proxy (P1.9) o URL directa. */
+  singleStream?: boolean
 }
 
 interface PulsoResolverPlugin {
@@ -63,6 +67,9 @@ export interface NativeResolveDiag {
   ipFamily?: 'v4' | 'v6'
   /** true si el resolver devolvió URL de proxy local (P1.8). */
   proxy?: boolean
+  /** true si el audio va por el stream único del resolver (P1.10):
+   *  la misma conexión que verificó 206, sin fetch del proxy. */
+  singleStream?: boolean
   /** Milisegundos que tardó el intento (hasta el resultado o el fallo). */
   ms?: number
   codigoError?: string
@@ -111,10 +118,12 @@ export async function resolveNativeVideo(videoId: string): Promise<NativeResolve
   }
   const started = Date.now()
   try {
-    // Peor caso nativo ~38 s (presupuesto 30 s, corte a los 28 s, y
-    // un cliente arrancado a los ~28 s puede correr sus 10 s de
-    // callTimeout); la carrera a 40 s lo cubre con margen sin dejar
-    // la cola esperando ante un cuelgue inesperado.
+    // Peor caso nativo ~73 s (reintento P1.10, O1): el corte a los
+    // 28 s solo impide arrancar otro cliente; el último arrancado
+    // puede correr su postPlayer (HTTP, callTimeout 10 s) y luego su
+    // apertura de stream sin callTimeout (connect 5 s + read 30 s).
+    // La carrera a 40 s NO lo cubre: lo corta y cae al extractor del
+    // VPS sin dejar la cola esperando ante un cuelgue inesperado.
     const result = await Promise.race([
       PulsoResolver.resolve({ videoId }),
       new Promise<typeof NATIVE_TIMEOUT>((resolve) => setTimeout(() => resolve(NATIVE_TIMEOUT), 40000)),
@@ -128,7 +137,7 @@ export async function resolveNativeVideo(videoId: string): Promise<NativeResolve
       recordNativeDiag({ llamado: true, resultado: 'sin-url', ms })
       return null
     }
-    recordNativeDiag({ llamado: true, resultado: 'ok', cliente: result.client, itag: result.itag, urlCheck: result.urlCheck, urlHash: result.urlHash, ipFamily: result.ipFamily, proxy: !!result.proxyUrl, ms })
+    recordNativeDiag({ llamado: true, resultado: 'ok', cliente: result.client, itag: result.itag, urlCheck: result.urlCheck, urlHash: result.urlHash, ipFamily: result.ipFamily, proxy: !!result.proxyUrl, singleStream: !!result.singleStream, ms })
     return result
   } catch (err) {
     const ms = Date.now() - started

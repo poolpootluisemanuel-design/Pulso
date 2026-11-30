@@ -28,6 +28,23 @@
 //   (donde recibe 403 aunque la URL verifique 206). Opcional: si
 //   el proxy no se pudo levantar, no hay proxyUrl y todo sigue
 //   como en P1.7 (URL directa + verificación + hash + ipFamily).
+// - P1.10: el audio baja por la MISMA conexión que verifica
+//   206. La petición que verifica (Range abierto bytes=0-) ES la
+//   que trae el audio: el resolver abre el stream con VERIFY_HTTP
+//   y lo ENTREGA al proxy sin cerrarlo (Response viva). P1.9
+//   demostró que el pool NO reutiliza la conexión de la
+//   verificación (googlevideo la cierra) y que el fetch propio del
+//   proxy abría una conexión NUEVA con otro egress/IP -> 403. Por
+//   eso la verificación separada 0-4095 desaparece: verificar y
+//   abrir el stream son la misma petición, y no se abre una segunda
+//   conexión para el arranque. Si abrir el stream falla (403/5xx/
+//   red), el resolve sigue devolviendo URL + proxyUrl como antes
+//   (fetch del proxy como en P1.9) y el diagnóstico lo refleja
+//   (sin «stream único»). VERIFY_HTTP ya NO lleva callTimeout:
+//   un stream largo no puede tener límite de llamada total (lo
+//   cortaría a los 5 s); readTimeout 30 s cubre huecos sin datos
+//   a mitad del stream (una pausa larga no lo dispara: el timeout
+//   es por lectura, no desde la última lectura).
 // - Escalera de clientes (orden fijado por P0, NO el de la spec):
 //   iOS -> ANDROID -> WEB -> VISIONOS. Se devuelve el primer cliente
 //   con playability OK y URL directa de audio. Un cliente OK pero solo
@@ -84,13 +101,22 @@ public class PulsoResolverPlugin extends Plugin {
             "https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
     private static final MediaType JSON_MEDIA = MediaType.get("application/json; charset=utf-8");
 
-    // ~10 s por cliente, total acotado a ~30 s (4 clientes como mucho).
+    // ~10 s por cliente (callTimeout de HTTP). El total NO está
+    // acotado a ~30 s (reintento P1.10, O1): el corte a los 28 s
+    // (TOTAL_BUDGET_MS - 2 s) solo impide ARRANCAR otro cliente; el
+    // último arrancado puede correr su postPlayer (HTTP, callTimeout
+    // 10 s) y luego su apertura de stream (VERIFY_HTTP sin callTimeout:
+    // connect 5 s + read 30 s) y el peor caso real es ≈ 28 s + 10 s +
+    // 35 s ≈ 73 s en el EXECUTOR monohilo. La carrera a 40 s de la web
+    // lo corta antes y cae al extractor del VPS.
     private static final int PER_CLIENT_TIMEOUT_SEC = 10;
     private static final long TOTAL_BUDGET_MS = 30000;
 
-    // Verificación de URL (P1.4): un Range GET corto por cliente,
-    // timeout 5 s. Si la URL no carga (403 por IP ligada, 404, sin
-    // conexión), se prueba el siguiente cliente del ladder.
+    // Verificación de URL (P1.4) y apertura del stream (P1.10):
+    // un Range GET por cliente. En P1.4 era un tramo corto cerrado
+    // (bytes=0-4095) que solo importaba por sus headers; en P1.10
+    // la petición ES el stream (Range abierto bytes=0-) y su cuerpo
+    // es el audio, así que va SIN callTimeout (ver VERIFY_HTTP).
 
     // Un solo hilo de fondo para todas las resoluciones (una canción
     // a la vez, como la cola de MusicPlayer): sin patrón previo en
@@ -104,13 +130,13 @@ public class PulsoResolverPlugin extends Plugin {
             .build();
 
     // P1.9: pool de conexiones compartido con el proxy
-    // (PulsoAudioProxy): VERIFY_HTTP y el proxy usan el MISMO pool,
-    // así el fetch del proxy puede reutilizar la conexión que
-    // verificó 206 en vez de abrir una nueva (la hipótesis de P1.8
-    // es que el rechazo depende de la conexión, no de la pila).
-    // Compartir el pool —y no el cliente— es lo viable limpio: los
-    // dos clientes del resolver llevan callTimeout (10 s / 5 s) y
-    // un stream largo no puede tener límite de llamada total.
+    // (PulsoAudioProxy): VERIFY_HTTP y el proxy usan el MISMO pool.
+    // P1.10: el pool ya no es lo que salva el arranque (la
+    // verificación y el stream son la misma petición, sin segunda
+    // conexión), pero sigue compartido para el fetch de respaldo
+    // del proxy. Compartir el pool —y no el cliente— es lo viable
+    // limpio: HTTP lleva callTimeout (10 s) y un stream largo no
+    // puede tener límite de llamada total.
     // CORRECCIÓN F1 (reintento P1.9): este campo VA ANTES de
     // VERIFY_HTTP. Java inicializa los campos estáticos en orden
     // textual (JLS §12.4.2): si VERIFY_HTTP se inicializara
@@ -121,18 +147,26 @@ public class PulsoResolverPlugin extends Plugin {
     private static final ConnectionPool SHARED_POOL =
             new ConnectionPool(5, 5, TimeUnit.MINUTES);
 
-    // Cliente aparte para la verificación de URL (P1.4): timeout
-    // corto, 5 s. Mismo OkHttp, sin compartir el de player.
+    // Cliente para verificar la URL y abrir el stream de audio
+    // (P1.4 + P1.10): timeout corto de conexión, 30 s por lectura.
     // P1.9: comparte el pool de conexiones con el proxy
-    // (SHARED_POOL, declarado ARRIBA por F1): el fetch del proxy
-    // reutiliza la conexión que verificó 206. NO se comparte el
-    // cliente entero: este lleva callTimeout(5 s) y el proxy sirve
-    // streams largos que ese límite cortaría.
+    // (SHARED_POOL, declarado ARRIBA por F1).
+    // P1.10: SIN callTimeout. La petición que verifica (206) ES el
+    // stream de audio: su cuerpo se lee durante toda la canción y
+    // un callTimeout lo cortaría a los N segundos (el de 5 s de
+    // P1.4 mataba el stream). Sin callTimeout, el peor caso de la
+    // apertura es connect (5 s) + primera lectura (30 s); en red
+    // sana los headers llegan en <2 s y la carrera a 40 s de la web
+    // lo corta antes del peor caso y cae al extractor del VPS.
+    // El readTimeout se mantiene en 30 s a propósito (reintento
+    // P1.10, O1): también rige los huecos a mitad de stream durante
+    // toda la canción, y bajarlo mataría el audio en red lenta; el
+    // coste es solo un peor caso de resolución más largo, ya
+    // acotado por la carrera de 40 s.
     private static final OkHttpClient VERIFY_HTTP = new OkHttpClient.Builder()
             .connectionPool(SHARED_POOL)
             .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS)
-            .callTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
             .build();
 
     /** Pool de conexiones del resolver para el proxy (P1.9). */
@@ -187,7 +221,8 @@ public class PulsoResolverPlugin extends Plugin {
 
     /** Resuelve un video a su URL directa de audio.
         Devuelve { url, title, author, durationSec, thumbnail, client,
-        itag, mimeType, bitrate, urlCheck, urlHash, ipFamily, proxyUrl } o rechaza con código:
+        itag, mimeType, bitrate, urlCheck, urlHash, ipFamily, proxyUrl,
+        singleStream } o rechaza con código:
         "invalid-video-id" | "network" | "sabr-only" | "no-direct-url".
         urlCheck (P1.4) es el código HTTP de la verificación Range GET
         de la URL ("206", "403", ...) o "sin-conexion" si falló la red.
@@ -202,7 +237,12 @@ public class PulsoResolverPlugin extends Plugin {
         (http://127.0.0.1:<puerto>/audio/<token>) para que ExoPlayer
         baje el audio por la conexión del resolver; ausente si el
         proxy no se pudo levantar (entonces se usa la URL directa
-        como antes). El <audio> web sigue usando la URL directa. */
+        como antes). El <audio> web sigue usando la URL directa.
+        singleStream (P1.10) es true solo cuando el proxy sirve el
+        audio desde el stream VIVO que abrió esta resolución (la
+        misma conexión que verificó 206); ausente o false cuando el
+        proxy tiene que hacer su propio fetch (P1.9) porque abrir el
+        stream falló. */
     @PluginMethod
     public void resolve(PluginCall call) {
         String videoId = call.getString("videoId", "");
@@ -223,10 +263,12 @@ public class PulsoResolverPlugin extends Plugin {
     }
 
     /** Recorre la escalera hasta el primer cliente con URL directa
-        que además pase la verificación Range GET (P1.4). Si todas
-        las URLs fallan la verificación, devuelve la del primer
-        cliente que resolvió (con su estado de verificación), para
-        no empeorar el comportamiento actual. */
+        que además abra el stream de audio (P1.10): la petición
+        Range bytes=0- que devuelve 206 ES la verificación y su
+        cuerpo ES el audio (misma conexión, sin segunda petición
+        para el arranque). Si todas las URLs fallan, devuelve la del
+        primer cliente que resolvió (con su estado de verificación),
+        para no empeorar el comportamiento actual. */
     private JSObject resolveSync(String videoId) throws ResolverException {
         long started = System.currentTimeMillis();
         StringBuilder notes = new StringBuilder();
@@ -270,19 +312,20 @@ public class PulsoResolverPlugin extends Plugin {
                 }
                 JSONObject chosen = itag140 != null ? itag140 : best;
                 if (chosen != null) {
-                    // P1.4: verificar la URL antes de devolverla. Las
-                    // URLs de googlevideo van ligadas a la IP del
-                    // teléfono: si la IP cambió entre resolver y sonar,
-                    // ExoPlayer y el <audio> web fallan con 403.
-                    int code = verifyUrl(chosen.optString("url", ""));
-                    String check = code < 0 ? "sin-conexion" : String.valueOf(code);
-                    if (code >= 200 && code < 300) {
-                        return buildResult(videoId, player, client.name, chosen, check);
+                    // P1.10: abrir el stream ES verificar la URL.
+                    // La petición Range bytes=0- con 206 trae el
+                    // audio en su cuerpo (misma conexión); si da
+                    // 403/404 o falla la red, se prueba el siguiente
+                    // cliente como antes.
+                    StreamOpen open = openAudioStream(chosen.optString("url", ""));
+                    String check = open.code < 0 ? "sin-conexion" : String.valueOf(open.code);
+                    if (open.response != null) {
+                        return buildResult(videoId, player, client.name, chosen, check, open.response);
                     }
                     // URL rechazada o sin conexión: se guarda como
                     // respaldo y se prueba el siguiente cliente.
                     if (fallback == null) {
-                        fallback = buildResult(videoId, player, client.name, chosen, check);
+                        fallback = buildResult(videoId, player, client.name, chosen, check, null);
                     }
                     notes.append(client.name).append(": URL ").append(check).append("; ");
                     continue;
@@ -355,24 +398,52 @@ public class PulsoResolverPlugin extends Plugin {
         }
     }
 
-    /** Verificación de URL (P1.4): Range GET corto (solo los
-        primeros 4096 bytes) con el mismo OkHttp. Devuelve el código
-        HTTP (206/200 = buena; 403/404 = rechazada) o -1 si hubo
-        error de red/timeout. Solo importan los headers: la respuesta
-        se cierra sin leer el cuerpo. */
-    private int verifyUrl(String url) {
-        if (url == null || url.isEmpty()) return -1;
+    /** Resultado de abrir el stream (P1.10): el código HTTP y, si
+        es 2xx, la respuesta VIVA (sin cerrar). Quien la recibe es
+        dueño de cerrarla (el proxy, al registrar el stream). */
+    private static final class StreamOpen {
+        final int code;
+        final Response response; // viva solo si code es 2xx; null en otro caso
+
+        StreamOpen(int code, Response response) {
+            this.code = code;
+            this.response = response;
+        }
+    }
+
+    /** Apertura del stream de audio (P1.10): Range GET abierto
+        (bytes=0-) con VERIFY_HTTP. La petición que verifica (206)
+        ES la que trae el audio: no hay una segunda petición para
+        el arranque (P1.9 demostró que el pool no reutiliza la
+        conexión de la verificación y el fetch del proxy abría una
+        conexión nueva -> 403). Devuelve el código HTTP (206/200 =
+        buena; 403/404 = rechazada) o -1 si hubo error de red/
+        timeout, y la respuesta VIVA solo si es 2xx con cuerpo: NO
+        se cierra aquí; el proxy es dueño de cerrarla cuando la
+        sesión termina. En cualquier otro caso la respuesta se
+        cierra aquí mismo y response es null. El cuerpo se lee SOLO
+        desde la sesión del proxy (bajo su lock): nunca se lee aquí
+        ni desde otro hilo. */
+    private StreamOpen openAudioStream(String url) {
+        if (url == null || url.isEmpty()) return new StreamOpen(-1, null);
         Request request = new Request.Builder()
                 .url(url)
-                .header("Range", "bytes=0-4095")
+                .header("Range", "bytes=0-")
                 .header("User-Agent", "Mozilla/5.0")
                 .get()
                 .build();
-        try (Response resp = VERIFY_HTTP.newCall(request).execute()) {
-            return resp.code();
+        Response resp;
+        try {
+            resp = VERIFY_HTTP.newCall(request).execute();
         } catch (IOException e) {
-            return -1;
+            return new StreamOpen(-1, null);
         }
+        int code = resp.code();
+        if (code >= 200 && code < 300 && resp.body() != null) {
+            return new StreamOpen(code, resp); // VIVA: no cerrar
+        }
+        resp.close();
+        return new StreamOpen(code, null);
     }
 
     // P1.6 (solo diagnóstico): primeros 8 hex del SHA-256 de una
@@ -410,8 +481,14 @@ public class PulsoResolverPlugin extends Plugin {
         }
     }
 
-    /** Arma el resultado con la URL elegida y los metadatos del video. */
-    private JSObject buildResult(String videoId, JSONObject player, String clientName, JSONObject format, String urlCheck) {
+    /** Arma el resultado con la URL elegida y los metadatos del video.
+        audioStream (P1.10) es la respuesta VIVA del stream abierto
+        para esta URL, o null si no se abrió (fallback: el proxy hará
+        su propio fetch como en P1.9). Si viene stream, se registra
+        en el proxy y el resultado lleva singleStream=true; si el
+        registro falla, el stream se cierra aquí y se cae al
+        proxyUrl por fetch, sin romper el resolve. */
+    private JSObject buildResult(String videoId, JSONObject player, String clientName, JSONObject format, String urlCheck, Response audioStream) {
         JSONObject details = player.optJSONObject("videoDetails");
         String title = details != null ? details.optString("title", "") : "";
         String author = details != null ? details.optString("author", "") : "";
@@ -442,8 +519,28 @@ public class PulsoResolverPlugin extends Plugin {
         // P1.8: URL del proxy local para ExoPlayer (opcional: si el
         // proxy no se pudo levantar, no hay proxyUrl y la web usa la
         // URL directa como en P1.7; nunca rompe el resolve).
-        String proxyUrl = PulsoAudioProxy.getInstance().proxyUrlFor(format.optString("url", ""));
-        if (proxyUrl != null) result.put("proxyUrl", proxyUrl);
+        // P1.10: si hay stream vivo, se registra en el proxy (el
+        // audio sale de ESA conexión) y el resultado lleva
+        // singleStream=true. Si el registro falla, el stream se
+        // cierra para no dejar la conexión colgada y se cae al
+        // proxyUrl por fetch como en P1.9.
+        String upstreamUrl = format.optString("url", "");
+        if (audioStream != null) {
+            String proxyUrl = PulsoAudioProxy.getInstance().registerStream(upstreamUrl, audioStream);
+            if (proxyUrl != null) {
+                result.put("proxyUrl", proxyUrl);
+                result.put("singleStream", true);
+            } else {
+                try {
+                    audioStream.close();
+                } catch (Exception ignored) { /* ya cerrado */ }
+                String fetchUrl = PulsoAudioProxy.getInstance().proxyUrlFor(upstreamUrl);
+                if (fetchUrl != null) result.put("proxyUrl", fetchUrl);
+            }
+        } else {
+            String proxyUrl = PulsoAudioProxy.getInstance().proxyUrlFor(upstreamUrl);
+            if (proxyUrl != null) result.put("proxyUrl", proxyUrl);
+        }
         return result;
     }
 }
