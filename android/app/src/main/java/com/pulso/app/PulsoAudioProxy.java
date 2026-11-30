@@ -343,7 +343,7 @@ public class PulsoAudioProxy {
     }
 
     /** Content-Range de googlevideo: "bytes inicio-fin/total" o
-        "bytes */total". Devuelve {inicio, fin, total} con -1 cuando
+        "bytes asterisco/total". Devuelve {inicio, fin, total} con -1 cuando
         no se sabe, o null si no se entiende. */
     private static long[] parseContentRange(String header) {
         if (header == null) return null;
