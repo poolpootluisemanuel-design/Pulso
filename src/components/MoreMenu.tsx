@@ -11,7 +11,7 @@ const OPTIONS: { id: MoreOption; icon: string; label: string; desc: string; admi
   { id: 'buscar', icon: '🔍', label: 'Buscar', desc: 'Encuentra compañero por deporte, nivel y zona' },
   { id: 'comunidad', icon: '💬', label: 'Comunidad', desc: 'Publicaciones, grupos por deporte y negocios' },
   { id: 'negocios', icon: '🏪', label: 'Negocios', desc: 'Coaches, gyms, canchas y clases destacadas' },
-  { id: 'musica', icon: '🎵', label: 'Música', desc: 'YouTube o tus canciones del teléfono' },
+  { id: 'musica', icon: '🎵', label: 'Música', desc: 'Tus canciones del teléfono' },
   { id: 'perfil', icon: '👤', label: 'Perfil', desc: 'Tus datos, deportes y tus publicaciones' },
   { id: 'coach', icon: '🏅', label: 'Soy coach', desc: 'Crea clases, ve a tus alumnos y tus números' },
   { id: 'admin', icon: '🛠️', label: 'Administración', desc: 'Estadísticas, usuarios y moderación', adminOnly: true },

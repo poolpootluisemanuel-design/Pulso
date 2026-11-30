@@ -15,7 +15,6 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(PulsoPermissionsPlugin.class);
         registerPlugin(StepCounterPlugin.class);
         registerPlugin(PulsoAudioPlugin.class);
-        registerPlugin(PulsoResolverPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }
