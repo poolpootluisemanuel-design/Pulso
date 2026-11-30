@@ -137,8 +137,11 @@ public class PulsoAudioProxy {
     // token (8 hex) -> sesión de audio con su stream vivo (P1.10).
     // Mapa sincronizado, orden de inserción; la expulsión se hace a
     // mano en putSession (removeEldestEntry no puede cerrar el
-    // stream de una sesión en uso sin bloquear).
-    private final Map<String, StreamSession> sessionsByToken =
+    // stream de una sesión en uso sin bloquear). Es estático porque
+    // StreamSession es una clase anidada estática y lo consulta en
+    // isCurrentSession(); el proxy es singleton, así que el registro
+    // es único de todos modos.
+    private static final Map<String, StreamSession> sessionsByToken =
             Collections.synchronizedMap(new LinkedHashMap<String, StreamSession>());
 
     private ServerSocket serverSocket;
