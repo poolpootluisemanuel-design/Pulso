@@ -32,7 +32,7 @@ function stepSheet(state: SheetState, dir: 1 | -1): SheetState {
   return SHEET_ORDER[Math.min(SHEET_ORDER.length - 1, Math.max(0, i))]
 }
 
-export default function MapBottomSheet({ title, count, children, dock = false, header, collapsedTitle, state, onStateChange }: {
+export default function MapBottomSheet({ title, count, children, dock = false, header, collapsedTitle, state, onStateChange, sheetClassName }: {
   title: string
   count: number
   children: ReactNode
@@ -52,6 +52,11 @@ export default function MapBottomSheet({ title, count, children, dock = false, h
    *  y empieza en media, como antes. */
   state?: SheetState
   onStateChange?: (s: SheetState) => void
+  /** Fondo de la hoja (por defecto marfil #FFF9F0). Entrenar pasa
+   *  `bg-base-100` para que la hoja siga su tema claro/oscuro
+   *  (data-theme="pulso" / "pulso-dark"); Sesiones no lo pasa y
+   *  queda exactamente como antes. */
+  sheetClassName?: string
 }) {
   const [inner, setInner] = useState<SheetState>('medium')
   const sheetState = state ?? inner
@@ -104,8 +109,8 @@ export default function MapBottomSheet({ title, count, children, dock = false, h
       : 'absolute inset-x-0 bottom-0 z-10'}>
       <div
         className={dock
-          ? 'flex h-full flex-col overflow-hidden rounded-t-3xl bg-[#FFF9F0] shadow-2xl transition-all duration-300 md:rounded-l-3xl md:rounded-tr-none'
-          : `flex flex-col overflow-hidden rounded-t-3xl bg-[#FFF9F0] shadow-2xl transition-all duration-300 ${collapsed ? 'max-h-[76px]' : expanded ? 'max-h-[85%]' : 'max-h-[42%]'}`}
+          ? `flex h-full flex-col overflow-hidden rounded-t-3xl shadow-2xl transition-all duration-300 md:rounded-l-3xl md:rounded-tr-none ${sheetClassName ?? 'bg-[#FFF9F0]'}`
+          : `flex flex-col overflow-hidden rounded-t-3xl shadow-2xl transition-all duration-300 ${sheetClassName ?? 'bg-[#FFF9F0]'} ${collapsed ? 'max-h-[76px]' : expanded ? 'max-h-[85%]' : 'max-h-[42%]'}`}
       >
         {/* Zona de arrastre: tirador + encabezado (ver arriba). En
             escritorio (dock) el tirador se esconde y el panel es fijo. */}
@@ -130,7 +135,7 @@ export default function MapBottomSheet({ title, count, children, dock = false, h
                 type="button"
                 onClick={onHandleClick}
                 aria-label={handleLabel}
-                className="flex w-full items-center justify-center gap-1 px-4 pb-2 text-sm font-black text-night md:hidden"
+                className="flex w-full items-center justify-center gap-1 px-4 pb-2 text-sm font-black text-base-content md:hidden"
               >
                 {collapsedTitle ?? `${title} (${count})`} ▴
               </button>
@@ -144,7 +149,7 @@ export default function MapBottomSheet({ title, count, children, dock = false, h
               aria-label={handleLabel}
               className="w-full px-4 pb-1 pt-2"
             >
-              <span className="mt-1 flex items-center justify-center gap-1 text-sm font-black text-night">
+              <span className="mt-1 flex items-center justify-center gap-1 text-sm font-black text-base-content">
                 {title} ({count}) {expanded ? '▾' : '▴'}
               </span>
             </button>

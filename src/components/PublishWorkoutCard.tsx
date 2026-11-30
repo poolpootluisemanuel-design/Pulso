@@ -19,7 +19,7 @@ export default function PublishWorkoutCard({ workout, onPublish, onClose }: {
   const [visibility, setVisibility] = useState<PublishVisibility>('comunidad')
   return (
     <Card>
-      <p className="text-lg font-black text-night">Tu recorrido</p>
+      <p className="text-lg font-black text-base-content">Tu recorrido</p>
       <WorkoutPostCard
         sport={workout.sport}
         distanceKm={workout.distance_km}
@@ -43,7 +43,7 @@ export default function PublishWorkoutCard({ workout, onPublish, onClose }: {
             key={v}
             type="button"
             onClick={() => setVisibility(v)}
-            className={`flex-1 rounded-full px-3 py-2 text-sm font-semibold ${visibility === v ? 'bg-pulso text-night' : 'bg-white text-slate-600 shadow-sm'}`}
+            className={`flex-1 rounded-full px-3 py-2 text-sm font-semibold ${visibility === v ? 'bg-pulso text-night' : 'bg-base-200 text-base-content/70 shadow-sm'}`}
           >
             {label}
           </button>
@@ -56,11 +56,11 @@ export default function PublishWorkoutCard({ workout, onPublish, onClose }: {
       >
         {visibility === 'comunidad' ? 'Publicar recorrido' : 'Guardar solo para mí'}
       </Btn>
-      <button type="button" className="mt-2 w-full py-1 text-sm font-bold text-teal-dark underline" onClick={onClose}>
+      <button type="button" className="mt-2 w-full py-1 text-sm font-bold text-base-content/70 underline" onClick={onClose}>
         Ahora no
       </button>
       {visibility === 'solo' && (
-        <p className="mt-1 text-center text-xs text-slate-500">Queda guardado en tu historial, nadie más lo ve.</p>
+        <p className="mt-1 text-center text-xs text-base-content/70">Queda guardado en tu historial, nadie más lo ve.</p>
       )}
     </Card>
   )

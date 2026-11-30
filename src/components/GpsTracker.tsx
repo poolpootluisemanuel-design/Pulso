@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { haversineKm, paceMinKm } from '../lib/utils'
 import { computeNavigation, formatDistM } from '../lib/navigation'
 import type { RecommendedRoute } from '../lib/routes'
@@ -7,8 +8,9 @@ import { isNative } from '../lib/native'
 import { getNativeCurrentPosition, startNativeWatch, stopNativeWatch } from '../lib/nativeGps'
 import { getTodaySteps, healthAvailable, openHealthConnectSettings, requestStepsAccess } from '../lib/healthConnect'
 import { getStepCount, requestStepPermission, startStepCounting, stepCounterSupported, stopStepCounting } from '../lib/stepCounter'
-import { Btn } from './ui'
 import LiveTrainingToggle from './LiveTrainingToggle'
+import MapBottomSheet from './MapBottomSheet'
+import type { SheetState } from './MapBottomSheet'
 import type { Profile } from '../lib/types'
 // El mapa (MapLibre, ~1 MB) solo se descarga cuando se muestra uno,
 // no en la primera carga de la app: Entrenar abre sin esperarlo.
@@ -55,7 +57,20 @@ export { GPS_SAVED_KEY }
  *  al volver queda en pausa, lista para reanudar donde iba.
  *  Con `guide` (ruta recomendada elegida en Rutas), la ruta
  *  se dibuja como línea teal punteada de referencia mientras grabas. */
-export default function GpsTracker({ profile, onSave, onCancel, onProgress, guide, onClearGuide }: { profile?: Profile; onSave: (r: GpsResult) => void; onCancel: () => void; onProgress?: (p: GpsProgress) => void; guide?: RecommendedRoute | null; onClearGuide?: () => void }) {
+export default function GpsTracker({ profile, onSave, onCancel, onProgress, guide, onClearGuide, children, sheetState, onSheetStateChange, headerActions }: { profile?: Profile; onSave: (r: GpsResult) => void; onCancel: () => void; onProgress?: (p: GpsProgress) => void; guide?: RecommendedRoute | null; onClearGuide?: () => void
+  /** Contenido extra al final de la hoja (Train lo usa para el
+   *  resumen, el plan del coach, el registro manual, el historial y
+   *  la importación: todo vive dentro de la hoja inferior). */
+  children?: ReactNode
+  /** Estado de la hoja controlado por Train (contraída ~76 px /
+   *  media 42% / expandida 85%, como en Sesiones → Mapa). Sin él,
+   *  la hoja se controla sola y empieza en media. */
+  sheetState?: SheetState
+  onSheetStateChange?: (s: SheetState) => void
+  /** Acciones en la pastilla flotante del mapa (Train pone ahí el
+   *  interruptor de tema claro/oscuro). */
+  headerActions?: ReactNode
+}) {
   const savedRef = useRef<SavedGps | null>(null)
   if (savedRef.current === null) savedRef.current = loadSavedGps()
   const saved = savedRef.current
@@ -670,37 +685,90 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
     ...(points.length > 1 ? [{ key: 'ahora', lat: points[points.length - 1].lat, lng: points[points.length - 1].lng, emoji: '📍', color: '#E63946', popupHtml: '<b>Estás aquí</b>' }] : []),
   ] : []
   const routeMap = (
-    <Suspense fallback={<div className="rounded-2xl bg-night p-4 text-center text-sm text-white/70" style={{ height: 320 }}>Cargando mapa…</div>}>
+    <Suspense fallback={<div className="flex h-full items-center justify-center bg-[#EFEAE2] text-sm font-bold text-night">🗺️ Cargando mapa…</div>}>
       <MapView
         center={points.length > 0 ? points[points.length - 1] : guide ? guide.points[0] : undefined}
         points={points}
         guidePoints={guide?.points}
         markers={routeMarkers}
-        height={320}
         follow
         focus={nav?.nearestPoint}
         focusKey={focusKey}
         defaultBasemap={guide?.zone === 'Isla Mujeres' ? 'satellite' : 'dark'}
         offlineNote="📶 Sin internet: el mapa no carga las calles, pero tu ruta se sigue grabando con GPS."
+        immersive
       />
     </Suspense>
   )
 
-  // Mapa protagonista arriba + hoja inferior con los controles (ver
-  // docs/fix-entrenar-limpio.md): el mapa se ve siempre, también en
-  // reposo, y la hoja lleva el título, el deporte, los números y los
-  // botones. La hoja es fija (el tirador es solo visual); la página
-  // hace scroll como hoy.
+  // Hoja inferior (T2): la misma hoja de Sesiones → Mapa, con sus 3
+  // estados (contraída ~76 px / media 42% / expandida 85%, en
+  // escritorio panel lateral de ~380 px). En contraída sigue
+  // visible el progreso en vivo (tiempo · distancia), para no
+  // perder la grabación de vista. El estado lo controla Train
+  // (lo sube a expandida al guardar, para mostrar la tarjeta de
+  // publicar); sin control, la hoja se maneja sola.
+  const [innerSheet, setInnerSheet] = useState<SheetState>('medium')
+  const sheet = sheetState ?? innerSheet
+  function setSheet(next: SheetState) {
+    if (onSheetStateChange) onSheetStateChange(next)
+    else setInnerSheet(next)
+  }
+  const gpsBadge = status === 'recording'
+    ? { cls: 'badge-error', label: '● Grabando' }
+    : status === 'paused'
+      ? { cls: 'badge-warning', label: '⏸ Pausado' }
+      : status === 'done'
+        ? { cls: 'badge-success', label: '✓ Terminado' }
+        : { cls: 'badge-success', label: 'GPS listo' }
+  const collapsedTitle = status === 'recording' || status === 'paused'
+    ? `⏱ ${mm}:${ss} · ${distanceKm.toFixed(2)} km · ${sport}`
+    : status === 'done'
+      ? 'Resumen listo · toca para guardar'
+      : 'Grabar con GPS'
+
+  // Mapa protagonista a pantalla completa + hoja inferior (ver
+  // docs/fix-entrenar-limpio.md y el patrón de Sesiones → Mapa):
+  // el contenedor es fixed y llega hasta encima de la navegación +
+  // el dock de música (que quedan visibles y funcionales por
+  // encima), así la hoja nunca tapa la barrita de música. Con GPS
+  // grabando, la barrita de GPS se apila encima de la música y el
+  // contenedor reserva también esos 52 px (variante -gps, igual
+  // que en Sesiones). El mapa real no se toca: solo cambia el
+  // layout que lo contiene (MapView immersive llena el área).
   return (
-    <div>
-      {routeMap}
-      <div className="relative z-10 -mt-4 space-y-3 rounded-t-3xl bg-white px-4 pb-4 pt-2 shadow-lg shadow-night/10">
-        <div className="mx-auto h-1.5 w-11 rounded-full bg-slate-200" />
+    <div className={`pulso-map-immersive ${(status === 'recording' || status === 'paused') ? 'pulso-map-immersive-gps' : ''}`}>
+      <div className="relative min-h-0 flex-1">
+        {routeMap}
+        {/* Pastilla flotante: título + estado del GPS + acciones
+            de Train (interruptor de tema). Misma idea que la
+            pastilla de Sesiones → Mapa. */}
+        <div className="absolute left-2 right-2 z-20 flex items-start justify-between gap-2" style={{ top: 'calc(env(safe-area-inset-top, 0px) + 10px)' }}>
+          <div className="flex items-center gap-2">
+            <span className="rounded-full bg-base-100/95 px-3 py-2 text-sm font-black text-base-content shadow-lg">🏃 Entrenar</span>
+            <span className={`badge ${gpsBadge.cls} gap-1.5 py-3 px-3 font-semibold shadow-lg`}>{gpsBadge.label}</span>
+          </div>
+          {headerActions}
+        </div>
+      </div>
+      <MapBottomSheet
+        dock
+        title="Entrenar"
+        count={0}
+        collapsedTitle={collapsedTitle}
+        state={sheet}
+        onStateChange={setSheet}
+        sheetClassName="bg-base-100"
+        header={(
+          <div className="flex items-center justify-between gap-2">
+            <p className="font-black text-base-content">Grabar con GPS</p>
+            <span className={`badge ${gpsBadge.cls} gap-1.5 font-semibold`}>{gpsBadge.label}</span>
+          </div>
+        )}
+      >
+      <div className="space-y-3 pb-1">
         {status === 'idle' && (
-          <>
-            <h3 className="text-lg font-bold">Grabar con GPS</h3>
-            <p className="text-sm text-slate-500">Caminata, correr o ciclismo. Se guarda tu ruta, distancia y ritmo.</p>
-          </>
+          <p className="text-sm text-base-content/60">Caminata, correr o ciclismo. Se guarda tu ruta, distancia y ritmo.</p>
         )}
         {profile && (
           <LiveTrainingToggle
@@ -712,7 +780,7 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
           />
         )}
         {guide && (
-          <p className="flex items-center justify-between gap-2 rounded-xl bg-teal/10 p-2 text-sm font-semibold text-teal-dark">
+          <p className="flex items-center justify-between gap-2 rounded-box bg-primary/10 p-2 text-sm font-semibold text-base-content">
             <span>🗺️ Siguiendo ruta: {guide.name} — sigue la línea teal punteada.</span>
             {onClearGuide && <button className="shrink-0 text-xs underline" onClick={onClearGuide}>Quitar guía</button>}
           </p>
@@ -722,68 +790,65 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
           <div className="space-y-3">
             {guide && (
               <div>
-                <p className="mt-1 text-center text-xs text-slate-500">La línea teal es la ruta recomendada ({routeDistanceKm(guide).toFixed(1)} km aprox.). Tu recorrido se dibuja en rojo encima. Al iniciar te diré cuándo girar y cuánto falta.</p>
-              <label className="mt-2 flex items-center justify-center gap-2 text-sm font-semibold text-slate-700">
-                <input type="checkbox" checked={voiceOn} onChange={(e) => {
-                  const v = e.target.checked
-                  setVoiceOn(v)
-                  try { localStorage.setItem('pulso_nav_voice', v ? '1' : '0') } catch { /* noop */ }
-                }} />
-                🔊 Indicaciones por voz
-              </label>
-            </div>
-          )}
-          <div className="flex gap-2">
-            {([
-              ['Caminata', 'hasta 9 km/h'],
-              ['Correr', 'hasta 20 km/h'],
-              ['Ciclismo', 'hasta 50 km/h'],
-            ] as const).map(([s, limit]) => (
-              <button key={s} onClick={() => setSport(s)}
-                className={`flex-1 rounded-2xl px-3 py-2 text-sm font-semibold ${sport === s ? 'bg-teal text-white' : 'bg-sage-100 text-teal-dark'}`}>
-                <span className="block">{s}</span>
-                <span className={`block text-[11px] font-normal ${sport === s ? 'text-white/80' : 'text-slate-500'}`}>{limit}</span>
-              </button>
-            ))}
-          </div>
-          <p className="text-xs text-slate-500">Si vas más rápido que tu deporte, la distancia no se suma.</p>
-          {sport !== 'Ciclismo' && (
-            <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
-              <input type="checkbox" checked={stepsOn} onChange={(e) => setStepsOn(e.target.checked)} />
-              {isNative() ? '👣 Contar mis pasos (contador del sistema)' : '👣 Contar mis pasos con el sensor del teléfono'}
-            </label>
-          )}
-          {isNative() ? (
-            <div className="space-y-2 rounded-xl bg-teal/10 p-2 text-xs text-teal-dark">
-              <p className="font-semibold">📱 App instalada: el GPS sigue grabando aunque apagues la pantalla (dale a la ubicación "Permitir todo el tiempo").</p>
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold">
-                  👣 Pasos de hoy (Health Connect): {hcState === 'ok' && hcSteps !== null ? `${hcSteps.toLocaleString('es-MX')} pasos` : '—'}
-                </span>
-                <button
-                  className="shrink-0 rounded-full bg-teal px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
-                  disabled={hcState === 'loading'}
-                  onClick={() => void loadTodaySteps()}
-                >
-                  {hcState === 'loading' ? 'Leyendo…' : 'Ver mis pasos'}
-                </button>
+                <p className="mt-1 text-center text-xs text-base-content/60">La línea teal es la ruta recomendada ({routeDistanceKm(guide).toFixed(1)} km aprox.). Tu recorrido se dibuja en rojo encima. Al iniciar te diré cuándo girar y cuánto falta.</p>
+                <label className="mt-2 flex items-center justify-center gap-2 text-sm font-semibold text-base-content">
+                  <input type="checkbox" className="checkbox checkbox-primary checkbox-sm" checked={voiceOn} onChange={(e) => {
+                    const v = e.target.checked
+                    setVoiceOn(v)
+                    try { localStorage.setItem('pulso_nav_voice', v ? '1' : '0') } catch { /* noop */ }
+                  }} />
+                  🔊 Indicaciones por voz
+                </label>
               </div>
-              {hcMsg && <p className="text-slate-600">{hcMsg}</p>}
-              {hcState === 'unavailable' && (
-                <button className="text-xs font-bold underline" onClick={() => void openHealthConnectSettings()}>Abrir ajustes de Health Connect</button>
-              )}
-              <p className="text-slate-600">Los pasos vienen de Samsung Health / Google Fit, si sincronizan con Health Connect. Con el móvil apagado ningún sensor cuenta nada.</p>
+            )}
+            {/* Selector de deporte (maqueta: join + btn de DaisyUI).
+                También se puede cambiar en plena grabación (abajo). */}
+            <div className="join w-full" role="radiogroup" aria-label="Deporte">
+              {(['Caminata', 'Correr', 'Ciclismo'] as const).map((s) => (
+                <button key={s} type="button" onClick={() => setSport(s)} aria-pressed={sport === s}
+                  className={`join-item btn flex-1 ${sport === s ? 'btn-primary' : 'btn-ghost'}`}>
+                  {s}
+                </button>
+              ))}
             </div>
-          ) : (
-            <p className="rounded-xl bg-sage-50 p-2 text-xs text-slate-600">
-              👣 Los pasos se cuentan solo mientras entrenas con la app abierta. En segundo plano o con el móvil apagado no se cuentan en la web; eso llega con la app nativa (Health Connect).
-            </p>
-          )}
-          {error && <p className="rounded-xl bg-red-50 p-2 text-sm text-red-700">{error}</p>}
-          <Btn variant="coral" className="w-full" onClick={start}>▶ Iniciar grabación GPS</Btn>
-          <button className="w-full text-center text-sm text-slate-500 underline" onClick={onCancel}>Usar registro manual</button>
-        </div>
-      )}
+            <p className="text-center text-xs text-base-content/60">Caminata hasta 9 km/h · Correr hasta 20 km/h · Ciclismo hasta 50 km/h. Si vas más rápido que tu deporte, la distancia no se suma.</p>
+            {sport !== 'Ciclismo' && (
+              <label className="flex items-center gap-2 text-sm font-semibold text-base-content">
+                <input type="checkbox" className="checkbox checkbox-primary checkbox-sm" checked={stepsOn} onChange={(e) => setStepsOn(e.target.checked)} />
+                {isNative() ? '👣 Contar mis pasos (contador del sistema)' : '👣 Contar mis pasos con el sensor del teléfono'}
+              </label>
+            )}
+            {isNative() ? (
+              <div className="space-y-2 rounded-box bg-primary/10 p-2 text-xs text-base-content">
+                <p className="font-semibold">📱 App instalada: el GPS sigue grabando aunque apagues la pantalla (dale a la ubicación "Permitir todo el tiempo").</p>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold">
+                    👣 Pasos de hoy (Health Connect): {hcState === 'ok' && hcSteps !== null ? `${hcSteps.toLocaleString('es-MX')} pasos` : '—'}
+                  </span>
+                  <button
+                    className="btn btn-primary btn-xs shrink-0"
+                    disabled={hcState === 'loading'}
+                    onClick={() => void loadTodaySteps()}
+                  >
+                    {hcState === 'loading' ? 'Leyendo…' : 'Ver mis pasos'}
+                  </button>
+                </div>
+                {hcMsg && <p className="text-base-content/70">{hcMsg}</p>}
+                {hcState === 'unavailable' && (
+                  <button className="text-xs font-bold underline" onClick={() => void openHealthConnectSettings()}>Abrir ajustes de Health Connect</button>
+                )}
+                <p className="text-base-content/70">Los pasos vienen de Samsung Health / Google Fit, si sincronizan con Health Connect. Con el móvil apagado ningún sensor cuenta nada.</p>
+              </div>
+            ) : (
+              <p className="rounded-box bg-base-200 p-2 text-xs text-base-content/70">
+                👣 Los pasos se cuentan solo mientras entrenas con la app abierta. En segundo plano o con el móvil apagado no se cuentan en la web; eso llega con la app nativa (Health Connect).
+              </p>
+            )}
+            {error && <p className="alert alert-error py-2 text-sm">{error}</p>}
+            <button type="button" className="btn btn-primary btn-lg w-full text-lg font-bold shadow-lg" onClick={start}>▶ Iniciar grabación GPS</button>
+            <button type="button" className="w-full text-center text-sm text-base-content/60 underline" onClick={onCancel}>Ver registro manual</button>
+          </div>
+        )}
 
       {(status === 'recording' || status === 'paused') && (
         <div className="space-y-3">
@@ -804,11 +869,11 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
               {nav.offRoute && (
                 <div className="space-y-2 rounded-xl bg-amber-400/20 p-2">
                   <p className="text-sm font-bold text-amber-200">Estás a {Math.round(nav.distToRouteM)} m de la ruta. Sigue la línea teal en el mapa.</p>
-                  <Btn variant="teal" className="w-full" onClick={() => setFocusKey((k) => k + 1)}>📍 Volver a la ruta</Btn>
+                  <button type="button" className="btn btn-primary w-full" onClick={() => setFocusKey((k) => k + 1)}>📍 Volver a la ruta</button>
                 </div>
               )}
               <label className="flex items-center gap-2 text-sm font-semibold text-white/85">
-                <input type="checkbox" checked={voiceOn} onChange={(e) => {
+                <input type="checkbox" className="checkbox checkbox-primary checkbox-sm" checked={voiceOn} onChange={(e) => {
                   const v = e.target.checked
                   setVoiceOn(v)
                   try { localStorage.setItem('pulso_nav_voice', v ? '1' : '0') } catch { /* noop */ }
@@ -818,15 +883,28 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
               </label>
             </div>
           )}
-          <div className="grid grid-cols-3 gap-2 text-center">
-            <div className="rounded-xl bg-sage-50 p-2"><p className="whitespace-nowrap text-xl font-black tabular-nums">{mm}:{ss}</p><p className="text-xs text-slate-500">Tiempo</p></div>
-            <div className="rounded-xl bg-sage-50 p-2"><p className="whitespace-nowrap text-xl font-black tabular-nums">{distanceKm.toFixed(2)} <span className="text-xs font-bold text-slate-500">km</span></p><p className="text-xs text-slate-500">Distancia</p></div>
-            <div className="rounded-xl bg-sage-50 p-2"><p className="whitespace-nowrap text-xl font-black">{sport === 'Ciclismo' ? <>{speedValue} <span className="text-xs font-bold text-slate-500">km/h</span></> : paceValue === '—' ? '—' : <>{paceValue} <span className="text-xs font-bold text-slate-500">min/km</span></>}</p><p className="text-xs text-slate-500">{sport === 'Ciclismo' ? 'Velocidad' : 'Ritmo'}</p></div>
+          {/* Estadísticas en vivo (maqueta: stats de DaisyUI). */}
+          <div className="stats stats-horizontal w-full bg-base-200 shadow-xs">
+            <div className="stat px-3 py-3 place-items-center text-center">
+              <div className="stat-title text-[0.68rem]">Tiempo</div>
+              <div className="stat-value text-[1.45rem] font-extrabold tabular-nums">{mm}:{ss}</div>
+              <div className="stat-desc">en movimiento</div>
+            </div>
+            <div className="stat px-3 py-3 place-items-center text-center">
+              <div className="stat-title text-[0.68rem]">Distancia</div>
+              <div className="stat-value text-[1.45rem] font-extrabold tabular-nums">{distanceKm.toFixed(2)}</div>
+              <div className="stat-desc">km</div>
+            </div>
+            <div className="stat px-3 py-3 place-items-center text-center">
+              <div className="stat-title text-[0.68rem]">{sport === 'Ciclismo' ? 'Velocidad' : 'Ritmo'}</div>
+              <div className="stat-value text-[1.45rem] font-extrabold tabular-nums">{sport === 'Ciclismo' ? speedValue : paceValue}</div>
+              <div className="stat-desc">{sport === 'Ciclismo' ? 'km/h' : 'min/km'}</div>
+            </div>
           </div>
           {sport !== 'Ciclismo' && (
-            <div className="rounded-xl bg-sage-50 p-2 text-center">
+            <div className="rounded-box bg-base-200 p-2 text-center">
               <p className="text-xl font-black tabular-nums">👣 {steps.toLocaleString('es-MX')} pasos</p>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-base-content/60">
                 {stepsSource === 'system' ? 'Pasos del sistema · contador del teléfono, sigue aunque apagues la pantalla'
                   : stepsSource === 'health' ? 'Pasos de Health Connect · del sistema, se actualiza cada poco'
                   : stepsState === 'counting' ? 'Contando con el sensor · estimado, solo con la app abierta'
@@ -840,22 +918,22 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
               en el siguiente fix; el tiempo, la distancia y la ruta se
               conservan (ver changeSport). */}
           <div className="flex items-center gap-2">
-            <span className="shrink-0 text-xs font-bold text-slate-500">Deporte:</span>
-            <div className="flex flex-1 gap-1.5">
+            <span className="shrink-0 text-xs font-bold text-base-content/60">Deporte:</span>
+            <div className="join flex-1" role="radiogroup" aria-label="Cambiar de deporte sin detener">
               {(['Caminata', 'Correr', 'Ciclismo'] as const).map((s) => (
-                <button key={s} onClick={() => changeSport(s)}
-                  className={`flex-1 rounded-full px-2 py-1.5 text-xs font-semibold ${sport === s ? 'bg-teal text-white' : 'bg-sage-100 text-teal-dark'}`}>
+                <button key={s} type="button" onClick={() => changeSport(s)} aria-pressed={sport === s}
+                  className={`join-item btn btn-sm flex-1 ${sport === s ? 'btn-primary' : 'btn-ghost'}`}>
                   {s}
                 </button>
               ))}
             </div>
           </div>
-          <p className="text-center text-sm font-semibold text-coral">{status === 'paused' ? '⏸ Pausado' : isNative() ? '● Grabando… puedes apagar la pantalla, el GPS sigue' : '● Grabando… no cierres la app'}</p>
+          <p className="text-center text-sm font-semibold text-primary">{status === 'paused' ? '⏸ Pausado' : isNative() ? '● Grabando… puedes apagar la pantalla, el GPS sigue' : '● Grabando… no cierres la app'}</p>
           {autoPaused && status === 'recording' && (
-            <p className="rounded-xl bg-amber-50 p-2 text-center text-sm text-amber-800">⏸ Parece que estás parado — GPS en pausa automática. La distancia no se suma hasta que te muevas de verdad. El tiempo sigue corriendo.</p>
+            <p className="alert alert-warning py-2 text-center text-sm">⏸ Parece que estás parado — GPS en pausa automática. La distancia no se suma hasta que te muevas de verdad. El tiempo sigue corriendo.</p>
           )}
           {speedWarning && status === 'recording' && (
-            <p className="rounded-xl border-l-4 border-amber-500 bg-amber-100 p-2 text-center text-sm font-semibold text-amber-900">
+            <p className="alert alert-warning py-2 text-center text-sm font-semibold">
               {sport === 'Ciclismo'
                 ? 'Vas a más de 50 km/h — baja la velocidad para que la distancia se sume.'
                 : sport === 'Correr'
@@ -863,30 +941,37 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
                   : 'Vas demasiado rápido para Caminata — cambia a Correr o Ciclismo.'}
             </p>
           )}
-          <p className="text-center text-xs text-slate-500">{isNative() ? 'En la app instalada el GPS sigue grabando con la pantalla apagada (servicio en primer plano). Con el móvil apagado sí se pausa todo.' : 'La pantalla se mantiene encendida mientras grabas, para que el GPS y la música no se pausen.'}</p>
-          {error && <p className="rounded-xl bg-amber-50 p-2 text-sm text-amber-800">{error}</p>}
+          <p className="text-center text-xs text-base-content/60">{isNative() ? 'En la app instalada el GPS sigue grabando con la pantalla apagada (servicio en primer plano). Con el móvil apagado sí se pausa todo.' : 'La pantalla se mantiene encendida mientras grabas, para que el GPS y la música no se pausen.'}</p>
+          {error && <p className="alert alert-warning py-2 text-sm">{error}</p>}
           <div className="flex gap-2">
             {status === 'recording'
-              ? <Btn variant="ghost" className="flex-1" onClick={pause}>Pausar</Btn>
-              : <Btn variant="teal" className="flex-1" onClick={resume}>Reanudar</Btn>}
-            <Btn variant="coral" className="flex-1" onClick={finish}>Terminar</Btn>
+              ? <button type="button" className="btn btn-secondary flex-1 font-semibold" onClick={pause}>Pausar</button>
+              : <button type="button" className="btn btn-primary flex-1 font-semibold" onClick={resume}>Reanudar</button>}
+            <button type="button" className="btn btn-neutral flex-1 font-semibold" onClick={finish}>Terminar</button>
           </div>
         </div>
       )}
 
       {status === 'done' && (
         <div className="space-y-3">
-          <h4 className="font-bold">Resumen de tu {sport.toLowerCase()}</h4>
-          <p className="text-sm text-slate-600">Tiempo: {mm}:{ss} · Distancia: {distanceKm.toFixed(2)} km · Ritmo: {paceMinKm(distanceKm, minutes)}{steps > 0 ? ` · Pasos: ${steps.toLocaleString('es-MX')}` : ''}</p>
-          <Btn variant="coral" className="w-full" onClick={() => onSave({ sport, durationMin: Math.max(1, Math.round(minutes)), distanceKm: Math.round(distanceKm * 100) / 100, route: points, steps: steps > 0 ? steps : undefined })}>
+          <h4 className="font-bold text-base-content">Resumen de tu {sport.toLowerCase()}</h4>
+          <p className="text-sm text-base-content/70">Tiempo: {mm}:{ss} · Distancia: {distanceKm.toFixed(2)} km · Ritmo: {paceMinKm(distanceKm, minutes)}{steps > 0 ? ` · Pasos: ${steps.toLocaleString('es-MX')}` : ''}</p>
+          <button type="button" className="btn btn-primary w-full" onClick={() => onSave({ sport, durationMin: Math.max(1, Math.round(minutes)), distanceKm: Math.round(distanceKm * 100) / 100, route: points, steps: steps > 0 ? steps : undefined })}>
             Guardar entrenamiento
-          </Btn>
-          <button className="w-full text-center text-sm text-slate-500 underline" onClick={() => { setStatus('idle'); setSeconds(0); setDistanceKm(0); setPoints([]); setSteps(0); stepsRef.current = 0; startedAtRef.current = null; pausedTotalRef.current = 0; pausedAtRef.current = null }}>
+          </button>
+          <button type="button" className="w-full text-center text-sm text-base-content/60 underline" onClick={() => { setStatus('idle'); setSeconds(0); setDistanceKm(0); setPoints([]); setSteps(0); stepsRef.current = 0; startedAtRef.current = null; pausedTotalRef.current = 0; pausedAtRef.current = null }}>
             Descartar y volver a grabar
           </button>
         </div>
       )}
+
+      {/* Secciones de Entrenar dentro de la hoja (las pasa Train):
+          publicar, resumen, plan del coach, registro manual,
+          historial e importación. Nada se elimina: solo cambia
+          dónde se ve. */}
+      {children}
       </div>
+      </MapBottomSheet>
     </div>
   )
 }

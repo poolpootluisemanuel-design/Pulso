@@ -15,8 +15,12 @@ import PermissionsFlow from './components/PermissionsFlow'
 import CoachPanel from './components/CoachPanel'
 import { setupPushNotifications } from './lib/pushNotifications'
 import { hasSeenPermissionsFlow, markPermissionsFlowSeen } from './lib/permissions'
-import { isNative } from './lib/native'
-import type { TrainActivity } from './components/Train'
+import { App as CapApp } from '@capacitor/app'
+import { isAndroid, isNative } from './lib/native'
+import { registerBackButton, type BackAction, type BackNavState } from './lib/backButton'
+import type { TrainActivity, TrainBackHandle } from './components/Train'
+import type { SearchBackHandle } from './components/Search'
+import type { SessionsBackHandle } from './components/SessionsTab'
 import AdminPanel from './components/AdminPanel'
 import Businesses from './components/Businesses'
 import { IconCompass, IconHome, IconUser, IconUsers } from './components/icons'
@@ -65,6 +69,25 @@ export default function App() {
   // Panel de administración: solo el dueño (su correo o is_admin).
   const admin = isAdminUser(user, profile)
   const [allWorkouts, setAllWorkouts] = useState<Workout[]>([])
+  // Remontaje por botón atrás (T3, spec §2.B): SOLO cuando hace
+  // falta parar algo que vive en el componente. `trainKey` solo
+  // remonta Train al salir de Entrenar con grabación GPS activa
+  // (para detener el watch y dejarla pausada); con el GPS parado
+  // no se remonta nada: Train vive montado y oculto con `hidden`,
+  // así que `goHome()` conserva el borrador y la hoja. El detalle
+  // y la tarjeta de publicar de Train, el perfil de Search y el
+  // mapa de SessionsTab ya NO se cierran por remontaje: cada hijo
+  // expone su cierre dirigido en su ref (ver abajo) y atrás lo
+  // llama sin desmontar nada. `sessionsKey` queda solo como
+  // respaldo si el ref del mapa no estuviera registrado.
+  const [trainKey, setTrainKey] = useState(0)
+  const [sessionsKey, setSessionsKey] = useState(0)
+  // Cierres dirigidos de los hijos (T3.1): cada hijo registra aquí
+  // si tiene sub-vista abierta y cómo cerrarla sin remontar.
+  // App los lee en cada pulsación de atrás (vía navRef).
+  const trainBackRef = useRef<TrainBackHandle | null>(null)
+  const searchBackRef = useRef<SearchBackHandle | null>(null)
+  const sessionsBackRef = useRef<SessionsBackHandle | null>(null)
   // La música empieza siempre recogida en mini-barra; solo se expande
   // cuando Luis la abre desde Entrenar. Al cambiar de pestaña se
   // recoge sola (ver MusicPlayer: compact la recoge).
@@ -113,6 +136,112 @@ export default function App() {
     if (t === 'perfil') setPerfilView('perfil')
     setTab(t)
   }
+  // Botón atrás nativo de Android (T3, spec §2.B): un solo listener
+  // de Capacitor App, solo en nativo, con el orden de
+  // `src/lib/backButton.ts` (hoja de música → mapa inmersivo →
+  // sub-vista → Inicio → salir). El listener se registra una vez y
+  // lee el estado ACTUAL en cada pulsación desde `navRef` (que se
+  // actualiza tras cada render): si leyera el estado del montaje,
+  // atrás respondería con datos viejos. `handleBackAction` solo usa
+  // setters estables, así que el registro no se repite.
+  // En la web no se registra nada: el atrás del navegador no cambia.
+  const goHome = useCallback(() => {
+    setComunidadView('sesiones')
+    setExplorarView('rutas')
+    setPerfilView('perfil')
+    setTab('inicio')
+  }, [])
+  const handleBackAction = useCallback((action: BackAction) => {
+    switch (action.type) {
+      case 'collapse-music':
+        setMusicExpanded(false)
+        break
+      case 'close-map':
+        // Cierre dirigido (T3.1): volver la vista a 'lista' sin
+        // remontar, así se conservan el borrador de crear, el chat
+        // abierto, los filtros y la caché de RSVP. Solo si el ref
+        // no está registrado (no debería pasar con el mapa abierto)
+        // se remonta como respaldo.
+        if (sessionsBackRef.current) sessionsBackRef.current.closeMap()
+        else setSessionsKey((n) => n + 1)
+        break
+      case 'dismiss-update':
+        // Igual que "Después": solo se descarta esta vez; vuelve a
+        // salir al abrir la app.
+        setUpdateDismissed(true)
+        break
+      case 'close-guest-gate':
+        setGuestGate(false)
+        break
+      case 'close-tutorial':
+        // Como la X del tutorial: se marca visto para que no vuelva
+        // a salir en el próximo arranque. NO se abre el flujo de
+        // permisos solo (se abre desde Perfil): atrás es salir, no
+        // avanzar el primer uso.
+        markTutorialSeen()
+        setShowTutorial(false)
+        break
+      case 'close-permissions':
+        markPermissionsFlowSeen()
+        setShowPermissions(false)
+        break
+      case 'close-admin':
+        setPerfilView('perfil')
+        break
+      case 'close-train-subview':
+        // Cierra detalle/publicar sin remontar ni salir: Luis se
+        // queda en Entrenar con su borrador y su hoja intactos.
+        trainBackRef.current?.closeSubview()
+        break
+      case 'close-search-profile':
+        // Cierra el perfil sin desmontar Search: Luis se queda en
+        // Buscar con sus filtros intactos.
+        searchBackRef.current?.closeSubview()
+        break
+      case 'leave-train':
+        // Remontar Train SOLO con grabación GPS activa, para
+        // detener el watch y dejarla pausada y reanudable desde
+        // localStorage (ver comentario de trainKey). Con el GPS
+        // parado, solo goHome(): Train sigue montado y oculto, y
+        // conserva borrador, hoja y detalle tal cual.
+        if (action.gpsWasActive) setTrainKey((n) => n + 1)
+        goHome()
+        break
+      case 'go-home':
+        goHome()
+        break
+      case 'exit':
+        // Solo en la raíz y solo en Android: registrar el listener
+        // desactiva el salir por defecto, así que hay que salir
+        // explícito. En iOS no hay botón atrás y en web `exitApp`
+        // no existe (lanza excepción), por eso el guarda.
+        if (isAndroid()) void CapApp.exitApp()
+        break
+    }
+  }, [goHome])
+  const navRef = useRef<BackNavState>({
+    musicExpanded: false, mapImmersive: false, updateOpen: false,
+    guestGate: false, showTutorial: false, showPermissions: false,
+    perfilView: 'perfil', trainSubviewOpen: false,
+    searchProfileOpen: false, tab: 'inicio', gpsActive: false,
+  })
+  useEffect(() => {
+    navRef.current = {
+      musicExpanded, mapImmersive, guestGate, showTutorial,
+      showPermissions, perfilView, tab,
+      // El modal está abierto si hay versión y no se descartó. Las
+      // sub-vistas las avisan los hijos por sus refs (sus efectos
+      // corren antes que este, así que el valor está al día).
+      updateOpen: updateInfo !== null && !updateDismissed,
+      trainSubviewOpen: trainBackRef.current?.hasSubview === true,
+      searchProfileOpen: searchBackRef.current?.hasSubview === true,
+      gpsActive: activity.gps?.active === true,
+    }
+  })
+  useEffect(() => {
+    if (!isNative()) return
+    return registerBackButton(() => navRef.current, handleBackAction)
+  }, [handleBackAction])
   // Entrar como invitado desde la pantalla de acceso: se guarda la
   // bandera y se recargan las listas públicas.
   function goGuest() {
@@ -439,9 +568,9 @@ export default function App() {
               <button onClick={() => setComunidadView('feed')} className={`pulso-press flex-1 rounded-full py-2 text-sm font-bold ${comunidadView === 'feed' ? 'bg-night text-white shadow-md' : 'bg-white text-slate-600 shadow-sm'}`}>Publicaciones</button>
               <button onClick={() => setComunidadView('buscar')} className={`pulso-press flex-1 rounded-full py-2 text-sm font-bold ${comunidadView === 'buscar' ? 'bg-night text-white shadow-md' : 'bg-white text-slate-600 shadow-sm'}`}>Buscar</button>
             </div>
-            {comunidadView === 'sesiones' && <SessionsTab profile={profile} sessions={sessions} onRefresh={loadAll} createSignal={createSignal} guest={guest} onNeedAccount={() => setGuestGate(true)} gpsActive={activity.gps?.active === true} onMapImmersiveChange={setMapImmersive} />}
+            {comunidadView === 'sesiones' && <SessionsTab key={sessionsKey} profile={profile} sessions={sessions} onRefresh={loadAll} createSignal={createSignal} guest={guest} onNeedAccount={() => setGuestGate(true)} gpsActive={activity.gps?.active === true} onMapImmersiveChange={setMapImmersive} backButtonRef={sessionsBackRef} />}
             {comunidadView === 'feed' && <Community profile={profile} posts={posts} workouts={workouts} businesses={businesses} onRefresh={loadAll} guest={guest} onNeedAccount={() => setGuestGate(true)} />}
-            {comunidadView === 'buscar' && <Search profiles={profiles} meId={user?.id ?? ''} posts={posts} />}
+            {comunidadView === 'buscar' && <Search profiles={profiles} meId={user?.id ?? ''} posts={posts} backButtonRef={searchBackRef} />}
           </div>
         )}
         {tab === 'explorar' && (
@@ -487,7 +616,7 @@ export default function App() {
           ) : null
         ) : (
           <div className={`pulso-tab-in ${tab === 'entrenar' ? '' : 'hidden'}`}>
-            <Train profile={profile} workouts={workouts} posts={posts} onRefresh={loadAll} onActivity={(a) => setActivity((prev) => ({ ...prev, gps: a.gps }))} guideRoute={guideRoute} onGuideDone={() => setGuideRoute(null)} />
+            <Train key={trainKey} profile={profile} workouts={workouts} posts={posts} onRefresh={loadAll} onActivity={(a) => setActivity((prev) => ({ ...prev, gps: a.gps }))} guideRoute={guideRoute} onGuideDone={() => setGuideRoute(null)} backButtonRef={trainBackRef} />
           </div>
         )}
         {tab === 'perfil' && (

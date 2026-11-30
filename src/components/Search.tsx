@@ -1,10 +1,20 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type MutableRefObject } from 'react'
 import type { Post, Profile } from '../lib/types'
 import { LEVELS, SPORTS, ZONES } from '../lib/types'
 import { Card, Empty, Tag, selectCls } from './ui'
 import PublicProfile from './PublicProfile'
 
-export default function Search({ profiles, meId, posts }: { profiles: Profile[]; meId: string; posts: Post[] }) {
+/** Lo que Search expone a App para el botón atrás (T3.1): si hay un
+ *  perfil abierto y cómo cerrarlo sin desmontar Search (los filtros
+ *  de búsqueda se conservan). */
+export interface SearchBackHandle {
+  /** Perfil abierto en el visor. */
+  hasSubview: boolean
+  /** Cierra el perfil; Luis se queda en Buscar. */
+  closeSubview: () => void
+}
+
+export default function Search({ profiles, meId, posts, backButtonRef }: { profiles: Profile[]; meId: string; posts: Post[]; backButtonRef?: MutableRefObject<SearchBackHandle | null> }) {
   const [sport, setSport] = useState('')
   const [level, setLevel] = useState('')
   const [zone, setZone] = useState('')
@@ -14,6 +24,16 @@ export default function Search({ profiles, meId, posts }: { profiles: Profile[];
   // (listProfiles lee profiles_public, sin correo), no hace falta
   // otra consulta. Se cierra con ✕ Cerrar o tocando fuera.
   const [viewProfile, setViewProfile] = useState<Profile | null>(null)
+  // Botón atrás (T3.1): avisar a App si hay perfil abierto y
+  // exponer cómo cerrarlo sin desmontar (filtros intactos).
+  useEffect(() => {
+    if (!backButtonRef) return
+    backButtonRef.current = {
+      hasSubview: viewProfile !== null,
+      closeSubview: () => setViewProfile(null),
+    }
+    return () => { backButtonRef.current = null }
+  }, [viewProfile, backButtonRef])
 
   const results = useMemo(() => {
     return profiles.filter((p) => {

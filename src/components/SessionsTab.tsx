@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type MutableRefObject } from 'react'
 import type { Level, Profile, Rsvp, SessionItem } from '../lib/types'
 import { LEVELS, SPORTS, ZONES } from '../lib/types'
 import { cancelRsvp, createSession, joinSession, listRsvps } from '../lib/store'
@@ -29,7 +29,15 @@ function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
 
-export default function SessionsTab({ profile, sessions, onRefresh, createSignal = 0, guest = false, onNeedAccount, gpsActive = false, onMapImmersiveChange }: { profile: Profile; sessions: SessionItem[]; onRefresh: () => void; createSignal?: number; guest?: boolean; onNeedAccount?: () => void; gpsActive?: boolean; onMapImmersiveChange?: (active: boolean) => void }) {
+/** Lo que SessionsTab expone a App para el botón atrás (T3.1):
+ *  cómo cerrar el mapa inmersivo sin remontar. */
+export interface SessionsBackHandle {
+  /** Vuelve la vista a 'lista'; el borrador de crear, el chat
+   *  abierto, los filtros y la caché de RSVP se conservan. */
+  closeMap: () => void
+}
+
+export default function SessionsTab({ profile, sessions, onRefresh, createSignal = 0, guest = false, onNeedAccount, gpsActive = false, onMapImmersiveChange, backButtonRef }: { profile: Profile; sessions: SessionItem[]; onRefresh: () => void; createSignal?: number; guest?: boolean; onNeedAccount?: () => void; gpsActive?: boolean; onMapImmersiveChange?: (active: boolean) => void; backButtonRef?: MutableRefObject<SessionsBackHandle | null> }) {
   const [showForm, setShowForm] = useState(false)
   // El botón flotante "+" (App.tsx) abre el formulario de crear: cada
   // toque suma 1 a createSignal y aquí se abre el formulario.
@@ -60,6 +68,15 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
   const [showLive, setShowLive] = useState(true)
   // Vista Lista / Mapa y ubicación del lugar al crear la sesión.
   const [view, setView] = useState<'lista' | 'mapa'>('lista')
+  // Botón atrás (T3.1): cerrar el mapa es solo volver la vista a
+  // 'lista'. Antes se remontaba SessionsTab y se perdían el borrador
+  // de crear (que vive fuera del condicional de vista), el chat
+  // abierto, los filtros y la caché de RSVP.
+  useEffect(() => {
+    if (!backButtonRef) return
+    backButtonRef.current = { closeMap: () => setView('lista') }
+    return () => { backButtonRef.current = null }
+  }, [backButtonRef])
   // Estado de la hoja inferior inmersiva (contraída / media /
   // expandida). Empieza en media, como antes.
   const [sheetState, setSheetState] = useState<SheetState>('medium')

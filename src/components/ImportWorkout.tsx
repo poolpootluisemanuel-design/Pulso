@@ -14,7 +14,7 @@ import type { ParsedWorkout } from '../lib/importFile'
 import { Btn, Card, Field, inputCls, selectCls } from './ui'
 
 function RouteMini({ route, h = 130 }: { route: { lat: number; lng: number }[]; h?: number }) {
-  if (!route || route.length < 2) return <p className="py-4 text-center text-sm text-slate-500">Este archivo no trae ruta GPS para dibujar.</p>
+  if (!route || route.length < 2) return <p className="py-4 text-center text-sm text-base-content/70">Este archivo no trae ruta GPS para dibujar.</p>
   const lats = route.map((p) => p.lat), lngs = route.map((p) => p.lng)
   const minLat = Math.min(...lats), maxLat = Math.max(...lats), minLng = Math.min(...lngs), maxLng = Math.max(...lngs)
   const w = 320
@@ -22,7 +22,7 @@ function RouteMini({ route, h = 130 }: { route: { lat: number; lng: number }[]; 
   const y = (lat: number) => h - 10 - ((lat - minLat) / Math.max(maxLat - minLat, 0.0001)) * (h - 20)
   const d = route.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(p.lng).toFixed(1)},${y(p.lat).toFixed(1)}`).join(' ')
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} className="w-full rounded-xl bg-sage-100">
+    <svg viewBox={`0 0 ${w} ${h}`} className="w-full rounded-xl bg-base-200">
       <path d={d} fill="none" stroke="#14B8A6" strokeWidth="3" strokeLinecap="round" />
       <circle cx={x(route[0].lng)} cy={y(route[0].lat)} r="5" fill="#22c55e" />
       <circle cx={x(route[route.length - 1].lng)} cy={y(route[route.length - 1].lat)} r="5" fill="#E63946" />
@@ -91,12 +91,12 @@ export default function ImportWorkout({ profile, workouts, onRefresh }: { profil
 
   return (
     <Card>
-      <h3 className="text-lg font-bold">📥 Importar entrenamiento</h3>
-      <p className="mb-3 text-sm text-slate-500">
+      <h3 className="text-lg font-bold text-base-content">📥 Importar entrenamiento</h3>
+      <p className="mb-3 text-sm text-base-content/70">
         Trae tus entrenamientos de Strava, Garmin o Google Fit sin empezar de cero.
         El archivo se lee en tu teléfono y no se sube a ningún lado.
       </p>
-      <p className="mb-3 rounded-xl bg-sage-50 p-2 text-xs text-slate-600">
+      <p className="mb-3 rounded-xl bg-base-200 p-2 text-xs text-base-content/70">
         <b>Cómo bajar el archivo:</b><br />
         • Strava: abre la actividad → ⋯ → <b>Exportar GPX</b>.<br />
         • Google Fit: <b>Takeout</b> (takeout.google.com) → Fit → Activities (.tcx).<br />
@@ -113,19 +113,19 @@ export default function ImportWorkout({ profile, workouts, onRefresh }: { profil
       <Btn variant="ghost" className="w-full" onClick={() => inputRef.current?.click()}>
         Elegir archivo .gpx o .tcx
       </Btn>
-      {fileName && <p className="mt-2 text-center text-xs text-slate-500">Archivo: {fileName}</p>}
+      {fileName && <p className="mt-2 text-center text-xs text-base-content/70">Archivo: {fileName}</p>}
       {err && <p className="mt-2 rounded-xl bg-red-50 p-2 text-sm text-red-700">{err}</p>}
-      {msg && <p className="mt-2 rounded-xl bg-teal/10 p-2 text-sm text-teal-dark">{msg}</p>}
+      {msg && <p className="mt-2 rounded-xl bg-teal/10 p-2 text-sm text-base-content/70">{msg}</p>}
 
       {parsed && (
         <div className="mt-3 space-y-3 rounded-2xl border border-teal/30 bg-teal/5 p-3">
-          <p className="font-bold">Vista previa — revisa antes de guardar</p>
+          <p className="font-bold text-base-content">Vista previa — revisa antes de guardar</p>
           <div className="grid grid-cols-3 gap-2 text-center">
-            <div className="rounded-xl bg-white p-2"><p className="text-lg font-black tabular-nums">{parsed.distanceKm.toFixed(2)} km</p><p className="text-xs text-slate-500">Distancia</p></div>
-            <div className="rounded-xl bg-white p-2"><p className="text-lg font-black tabular-nums">{parsed.durationMin} min</p><p className="text-xs text-slate-500">Duración</p></div>
-            <div className="rounded-xl bg-white p-2"><p className="text-lg font-black">{parsed.distanceKm > 0 ? paceMinKm(parsed.distanceKm, parsed.durationMin) : '—'}</p><p className="text-xs text-slate-500">Ritmo</p></div>
+            <div className="rounded-xl bg-base-100 p-2"><p className="text-lg font-black tabular-nums text-base-content">{parsed.distanceKm.toFixed(2)} km</p><p className="text-xs text-base-content/70">Distancia</p></div>
+            <div className="rounded-xl bg-base-100 p-2"><p className="text-lg font-black tabular-nums text-base-content">{parsed.durationMin} min</p><p className="text-xs text-base-content/70">Duración</p></div>
+            <div className="rounded-xl bg-base-100 p-2"><p className="text-lg font-black text-base-content">{parsed.distanceKm > 0 ? paceMinKm(parsed.distanceKm, parsed.durationMin) : '—'}</p><p className="text-xs text-base-content/70">Ritmo</p></div>
           </div>
-          <p className="text-center text-xs text-slate-500">
+          <p className="text-center text-xs text-base-content/70">
             {parsed.route.length} puntos de ruta · Origen: {parsed.source}
             {parsed.name && parsed.name !== 'Entrenamiento importado' ? ` · ${parsed.name}` : ''}
           </p>

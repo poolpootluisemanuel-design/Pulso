@@ -1,6 +1,150 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
+/* DaisyUI 5 sin temas integrados (T2.2): `themes: false` desactiva
+   light/dark y con ello el bloque `@media (prefers-color-scheme:
+   dark)` que pintaba de oscuro todo lo que usa variables base
+   fuera de Entrenar (antes de T2.2 el `Card` era bg-white y eso no
+   pasaba). Solo quedan los temas propios de abajo, definidos con
+   `@plugin "daisyui/theme"`. */
+@plugin "daisyui" {
+  themes: false;
+}
+
+/* Tema por defecto fuera de Entrenar (T2.2): se aplica en :root
+   (sin data-theme) y es CLARO siempre, no sigue al sistema. Es la
+   misma paleta cálida de `pulso` pero con base-100 BLANCA para que
+   el `Card` fuera de Entrenar siga blanco como antes de T2.1 y sus
+   hijos con colores fijos claros se lean (text-night, text-slate-600,
+   text-teal-dark). Dentro de Entrenar manda data-theme="pulso" /
+   "pulso-dark" (Train.tsx), que tiene más especificidad que
+   :where(:root), así que el tema oscuro de Entrenar sigue intacto. */
+@plugin "daisyui/theme" {
+  name: "pulso-app";
+  default: true;
+  prefersdark: false;
+  color-scheme: light;
+  --color-base-100: #FFFFFF;
+  --color-base-200: #FFF9F0;
+  --color-base-300: #FFE3CB;
+  --color-base-content: #3A2E35;
+  --color-primary: #E56B8C;
+  --color-primary-content: #FFFFFF;
+  --color-secondary: #B07CC6;
+  --color-secondary-content: #FFFFFF;
+  --color-accent: #F5A65B;
+  --color-accent-content: #4A2E12;
+  --color-neutral: #4A3B44;
+  --color-neutral-content: #FFF9F0;
+  --color-info: #7FB6C9;
+  --color-info-content: #10333F;
+  --color-success: #7CB86B;
+  --color-success-content: #1E3315;
+  --color-warning: #F5A65B;
+  --color-warning-content: #4A2E12;
+  --color-error: #E05252;
+  --color-error-content: #FFFFFF;
+  --radius-selector: 1rem;
+  --radius-field: 0.75rem;
+  --radius-box: 1.25rem;
+}
+
+/* Temas PULSO para DaisyUI 5 (T2, copiados exactos de la maqueta
+   `pulso-entrenar-maqueta-tailwind-daisyui`): paleta cálida pastel
+   de Luis — marfil #FFF9F0, rosa #F2A7B8, lila #D9B8E6,
+   albaricoque #FFD9B8, menta #CDE8C5. Solo Entrenar pone
+   data-theme="pulso" / "pulso-dark" en su raíz (Train.tsx); el
+   resto de la app no usa estos temas. Los componentes DaisyUI
+   (btn, stats, badge, toggle, alert...) dentro de Entrenar leen
+   estas variables y cambian con el interruptor de la pantalla. */
+@plugin "daisyui/theme" {
+  name: "pulso";
+  --color-base-100: #FFF9F0;
+  --color-base-200: #FFF3E2;
+  --color-base-300: #FFE3CB;
+  --color-base-content: #3A2E35;
+  --color-primary: #E56B8C;
+  --color-primary-content: #FFFFFF;
+  --color-secondary: #B07CC6;
+  --color-secondary-content: #FFFFFF;
+  --color-accent: #F5A65B;
+  --color-accent-content: #4A2E12;
+  --color-neutral: #4A3B44;
+  --color-neutral-content: #FFF9F0;
+  --color-info: #7FB6C9;
+  --color-info-content: #10333F;
+  --color-success: #7CB86B;
+  --color-success-content: #1E3315;
+  --color-warning: #F5A65B;
+  --color-warning-content: #4A2E12;
+  --color-error: #E05252;
+  --color-error-content: #FFFFFF;
+  --radius-selector: 1rem;
+  --radius-field: 0.75rem;
+  --radius-box: 1.25rem;
+}
+@plugin "daisyui/theme" {
+  name: "pulso-dark";
+  --color-base-100: #241C22;
+  --color-base-200: #2E242C;
+  --color-base-300: #3B2E38;
+  --color-base-content: #F7EDE4;
+  --color-primary: #F2A7B8;
+  --color-primary-content: #3A1420;
+  --color-secondary: #D9B8E6;
+  --color-secondary-content: #2E1A3D;
+  --color-accent: #FFD9B8;
+  --color-accent-content: #4A2E12;
+  --color-neutral: #171114;
+  --color-neutral-content: #F7EDE4;
+  --color-info: #9CCBDA;
+  --color-info-content: #10333F;
+  --color-success: #A9D69B;
+  --color-success-content: #1E3315;
+  --color-warning: #FFD9B8;
+  --color-warning-content: #4A2E12;
+  --color-error: #F08A8A;
+  --color-error-content: #3D1010;
+  --radius-selector: 1rem;
+  --radius-field: 0.75rem;
+  --radius-box: 1.25rem;
+}
+/* color-scheme del navegador (scrollbars, controles nativos) según
+   el tema de Entrenar. */
+[data-theme="pulso"] { color-scheme: light; }
+[data-theme="pulso-dark"] { color-scheme: dark; }
+
+/* Paleta PULSO (2026-11-18, elegida por Luis): cálida pastel.
+   Migrada exacta desde tailwind.config.js (v3) a @theme (v4).
+   Fondo marfil, rosa suave principal, lila secundario, albaricoque
+   y menta crema, texto marrón cálido oscuro. Los nombres viejos
+   (night/pulso/teal/coral/sage) se mantienen como alias para no
+   reescribir todas las clases: night = marrón oscuro, pulso =
+   rosa, teal = lila. El texto sobre rosa es marrón oscuro (no
+   blanco) para que se lea bien; el mapa sigue oscuro. */
+@theme {
+  --color-night-50: #FFF9F0;
+  --color-night-100: #FBEFDF;
+  --color-night-200: #F2DCC6;
+  --color-night-300: #E3C3A6;
+  --color-night-500: #96705E;
+  --color-night: #4A2E28;
+  --color-night-dark: #33201B;
+  --color-pulso: #F2A7B8;
+  --color-pulso-dark: #D14D72;
+  --color-pulso-light: #FBDCE4;
+  --color-teal: #A87FD1;
+  --color-teal-dark: #7E57A8;
+  --color-sage-50: #FFF9F0;
+  --color-sage-100: #F3EFE3;
+  --color-sage-200: #E4DCC8;
+  --color-sage-300: #CDE8C5;
+  --color-sage-500: #7FA87A;
+  --color-coral: #F2A7B8;
+  --color-coral-dark: #D14D72;
+  --color-lime-tag: #CDE8C5;
+  --font-sans: system-ui, "Segoe UI", Roboto, sans-serif;
+  --font-display: system-ui, "Segoe UI", Roboto, sans-serif;
+  --shadow-card: 0 10px 30px rgba(74, 46, 40, 0.08);
+}
 
 body { background: #FFF9F0; color: #4A2E28; }
 input, select, textarea { font-size: 16px; }

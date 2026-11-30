@@ -98,12 +98,12 @@ export default function ImportWatch({ profile, workouts, onRefresh }: { profile:
 
   return (
     <Card>
-      <h3 className="text-lg font-bold">⌚ Traer entrenamientos del reloj</h3>
-      <p className="mb-3 text-sm text-slate-500">
+      <h3 className="text-lg font-bold text-base-content">⌚ Traer entrenamientos del reloj</h3>
+      <p className="mb-3 text-sm text-base-content/70">
         Si corres con Samsung Watch o Garmin, tus entrenamientos llegan solos a PULSO
         a través de Health Connect. Sin ruta GPS: el reloj no comparte la ruta por aquí.
       </p>
-      <p className="mb-3 rounded-xl bg-sage-50 p-2 text-xs text-slate-600">
+      <p className="mb-3 rounded-xl bg-base-200 p-2 text-xs text-base-content/70">
         <b>Antes de buscar, revisa la sincronización:</b><br />
         • Samsung Watch: Samsung Health → Ajustes → <b>Sincronizar con Health Connect</b>.<br />
         • Garmin: Garmin Connect → Ajustes → <b>Health Connect</b> → activar la sincronización.<br />
@@ -115,7 +115,7 @@ export default function ImportWatch({ profile, workouts, onRefresh }: { profile:
       </Btn>
 
       {err && <p className="mt-2 rounded-xl bg-red-50 p-2 text-sm text-red-700">{err}</p>}
-      {msg && <p className="mt-2 rounded-xl bg-teal/10 p-2 text-sm text-teal-dark">{msg}</p>}
+      {msg && <p className="mt-2 rounded-xl bg-teal/10 p-2 text-sm text-base-content/70">{msg}</p>}
 
       {(noHealth || noPermission) && (
         <Btn variant="ghost" className="mt-2 w-full" onClick={() => void openHealthConnectSettings()}>
@@ -123,7 +123,7 @@ export default function ImportWatch({ profile, workouts, onRefresh }: { profile:
         </Btn>
       )}
       {noHealth && (
-        <p className="mt-2 text-center text-xs text-slate-500">
+        <p className="mt-2 text-center text-xs text-base-content/70">
           Android 14+ lo trae instalado. En Android 13 o menos hay que instalar
           “Health Connect by Android” desde Play Store.
         </p>
@@ -131,13 +131,13 @@ export default function ImportWatch({ profile, workouts, onRefresh }: { profile:
 
       {sessions && sessions.length > 0 && (
         <div className="mt-3 space-y-2">
-          <p className="text-sm font-bold">
+          <p className="text-sm font-bold text-base-content">
             {sessions.length} entrenamiento{sessions.length === 1 ? '' : 's'} del reloj (últimos 30 días)
           </p>
           {sessions.map((s) => (
             <label
               key={s.key}
-              className={`flex items-start gap-2 rounded-2xl border p-3 ${s.duplicate ? 'border-amber-300 bg-amber-50/50' : 'border-slate-200 bg-white'}`}
+              className={`flex items-start gap-2 rounded-2xl border p-3 ${s.duplicate ? 'border-amber-300 bg-amber-50/50' : 'border-base-300 bg-base-100'}`}
             >
               <input
                 type="checkbox"
@@ -146,15 +146,15 @@ export default function ImportWatch({ profile, workouts, onRefresh }: { profile:
                 onChange={(e) => setSelected({ ...selected, [s.key]: e.target.checked })}
               />
               <span className="flex-1">
-                <span className="font-bold">
+                <span className="font-bold text-base-content">
                   {s.sport} · {formatDate(s.date)}{timeLabel(s.startAt) ? ` · ${timeLabel(s.startAt)}` : ''}
                 </span>
-                <span className="block text-sm text-slate-600">
+                <span className="block text-sm text-base-content/70">
                   {s.durationMin} min
                   {s.distanceKm !== undefined ? ` · ${s.distanceKm} km · ${paceMinKm(s.distanceKm, s.durationMin)}` : ' · sin distancia'}
                   {s.calories !== undefined ? ` · ${s.calories} kcal` : ''}
                 </span>
-                <span className="block text-xs text-slate-500">⌚ {s.sourceName}</span>
+                <span className="block text-xs text-base-content/70">⌚ {s.sourceName}</span>
                 {s.duplicate && (
                   <span className="mt-1 block rounded-lg bg-amber-100 p-1 text-xs font-semibold text-amber-800">
                     ⚠️ Ya tienes este entrenamiento en tu historial. Si lo importas, quedará duplicado.
@@ -164,7 +164,7 @@ export default function ImportWatch({ profile, workouts, onRefresh }: { profile:
             </label>
           ))}
           {skippedOther > 0 && (
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-base-content/70">
               {skippedOther} sesión{skippedOther === 1 ? '' : 'es'} de otro tipo (fútbol, tenis, esquí…) no se {skippedOther === 1 ? 'muestra' : 'muestran'}: PULSO solo importa correr, caminar, ciclismo, natación, gym, yoga, CrossFit y surf.
             </p>
           )}

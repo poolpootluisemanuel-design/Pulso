@@ -67,13 +67,13 @@ export default function CoachPlan({ profile, workouts, onRefresh }: { profile: P
 
   return (
     <Card>
-      <h3 className="text-lg font-bold">🤖 Entrenador IA</h3>
-      <p className="mt-1 text-sm text-slate-600">
+      <h3 className="text-lg font-bold text-base-content">🤖 Entrenador IA</h3>
+      <p className="mt-1 text-sm text-base-content/70">
         Te arma un plan semanal por deporte, con tareas por día, metas y progresión según lo que ya entrenaste.
       </p>
 
       {loading ? (
-        <p className="py-4 text-sm text-slate-500">Cargando tu plan…</p>
+        <p className="py-4 text-sm text-base-content/70">Cargando tu plan…</p>
       ) : !plan ? (
         <form className="mt-3 space-y-3" onSubmit={(e) => { e.preventDefault(); createPlan() }}>
           <div className="grid grid-cols-2 gap-2">
@@ -106,11 +106,11 @@ export default function CoachPlan({ profile, workouts, onRefresh }: { profile: P
             </Field>
           </div>
           {err && <p className="rounded-xl bg-red-50 p-2 text-sm text-red-700">{err}</p>}
-          {msg && <p className="rounded-xl bg-teal/10 p-2 text-sm text-teal-dark">{msg}</p>}
+          {msg && <p className="rounded-xl bg-teal/10 p-2 text-sm text-base-content/70">{msg}</p>}
           <Btn type="submit" variant="coral" className="w-full" disabled={saving}>
             {saving ? 'Armando tu plan…' : 'Armar mi plan semanal'}
           </Btn>
-          <p className="text-xs text-slate-500">Es un plan de entrenamiento general, no médico. Si tienes una lesión o condición de salud, consúltalo con un profesional.</p>
+          <p className="text-xs text-base-content/70">Es un plan de entrenamiento general, no médico. Si tienes una lesión o condición de salud, consúltalo con un profesional.</p>
         </form>
       ) : (
         <div className="mt-3 space-y-3">
@@ -118,26 +118,26 @@ export default function CoachPlan({ profile, workouts, onRefresh }: { profile: P
             <Tag>{plan.sport}</Tag>
             <Tag>{plan.level}</Tag>
             <Tag>{goalLabel(plan.goal)}</Tag>
-            <span className="text-sm text-slate-600">
+            <span className="text-sm text-base-content/70">
               Meta de la semana: {plan.week_goal_min} min
               {plan.week_goal_km ? ` · ~${plan.week_goal_km} km` : ''}
             </span>
           </div>
-          <p className="rounded-xl bg-teal/10 p-3 text-sm text-teal-dark">{plan.adjustment}</p>
-          <div className="h-2 overflow-hidden rounded-full bg-sage-100">
+          <p className="rounded-xl bg-teal/10 p-3 text-sm text-base-content/70">{plan.adjustment}</p>
+          <div className="h-2 overflow-hidden rounded-full bg-base-200">
             <div className="h-full bg-coral" style={{ width: `${plan.tasks.length ? (doneCount / plan.tasks.length) * 100 : 0}%` }} />
           </div>
-          <p className="text-sm font-semibold">{doneCount} de {plan.tasks.length} tareas hechas</p>
+          <p className="text-sm font-semibold text-base-content">{doneCount} de {plan.tasks.length} tareas hechas</p>
 
           <div className="space-y-2">
             {plan.tasks.map((t) => (
-              <div key={t.id} className={`rounded-xl border p-3 ${t.done ? 'border-teal bg-teal/5' : 'border-slate-200 bg-white'}`}>
+              <div key={t.id} className={`rounded-xl border p-3 ${t.done ? 'border-teal bg-teal/5' : 'border-base-300 bg-base-100'}`}>
                 <div className="flex items-start gap-2">
                   <input type="checkbox" className="mt-1 h-5 w-5 accent-teal-600" checked={t.done} onChange={() => toggle(t.id)} aria-label={`Marcar ${t.title} como hecha`} />
                   <div className="flex-1">
-                    <p className={`font-bold ${t.done ? 'text-slate-500 line-through' : ''}`}>{t.title}</p>
-                    <p className="text-xs font-semibold text-teal-dark">{t.day} · {formatDate(t.date)} · {t.duration_min} min{t.distance_km ? ` · ~${t.distance_km} km` : ''}</p>
-                    <p className="mt-1 text-sm text-slate-600">{t.detail}</p>
+                    <p className={`font-bold ${t.done ? 'text-base-content/70 line-through' : 'text-base-content'}`}>{t.title}</p>
+                    <p className="text-xs font-semibold text-base-content/70">{t.day} · {formatDate(t.date)} · {t.duration_min} min{t.distance_km ? ` · ~${t.distance_km} km` : ''}</p>
+                    <p className="mt-1 text-sm text-base-content/70">{t.detail}</p>
                   </div>
                 </div>
                 {!t.done && (
@@ -150,7 +150,7 @@ export default function CoachPlan({ profile, workouts, onRefresh }: { profile: P
           </div>
 
           {err && <p className="rounded-xl bg-red-50 p-2 text-sm text-red-700">{err}</p>}
-          {msg && <p className="rounded-xl bg-teal/10 p-2 text-sm text-teal-dark">{msg}</p>}
+          {msg && <p className="rounded-xl bg-teal/10 p-2 text-sm text-base-content/70">{msg}</p>}
           <div className="flex gap-2">
             <Btn variant="teal" className="flex-1" onClick={() => setPlan(null)}>Cambiar mi plan</Btn>
             <Btn variant="ghost" onClick={async () => { await deletePlan(profile.id, plan.id); setPlan(null) }}>Borrar plan</Btn>

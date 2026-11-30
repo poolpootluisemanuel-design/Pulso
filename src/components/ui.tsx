@@ -9,7 +9,7 @@ export function Card({ children, className = '' }: { children: ReactNode; classN
   // siempre y el borde claro solo va en las tarjetas blancas.
   const hasBg = /bg-(night|coral|pulso|teal)/.test(className)
   return (
-    <div className={`rounded-3xl p-4 shadow-md shadow-night/5 ${hasBg ? 'border-transparent' : 'border border-slate-100 bg-white'} ${className}`}>
+    <div className={`rounded-3xl p-4 shadow-md shadow-night/5 ${hasBg ? 'border-transparent' : 'border border-base-300 bg-base-100 text-base-content'} ${className}`}>
       {children}
     </div>
   )
@@ -43,12 +43,17 @@ export function Btn({
 }
 
 export function Tag({ children }: { children: ReactNode }) {
-  return <span className="rounded-full bg-teal/15 px-2.5 py-0.5 text-xs font-bold text-teal-dark">{children}</span>
+  // T2.2: antes bg-teal/15 + text-teal-dark (#7E57A8) daba 2.50:1 en
+  // Entrenar oscuro. Ahora fondo y texto del tema: text-base-content/70
+  // mide 5.35:1 en claro y 7.12:1 en oscuro (medido por /diseñador).
+  // Tag también se usa fuera de Entrenar (Inicio, Buscar, Sesiones…),
+  // donde manda el tema por defecto pulso-app (claro, base-200 marfil).
+  return <span className="rounded-full bg-base-200 px-2.5 py-0.5 text-xs font-bold text-base-content/70">{children}</span>
 }
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <label className="block text-sm font-semibold text-night">
+    <label className="block text-sm font-semibold text-base-content">
       <span className="mb-1 block">{label}</span>
       {children}
     </label>
@@ -59,5 +64,5 @@ export const inputCls = 'w-full rounded-2xl border border-slate-200 bg-night-50 
 export const selectCls = inputCls
 
 export function Empty({ text }: { text: string }) {
-  return <p className="py-6 text-center text-sm text-slate-500">{text}</p>
+  return <p className="py-6 text-center text-sm text-base-content/70">{text}</p>
 }
