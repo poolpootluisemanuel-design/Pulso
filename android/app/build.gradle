@@ -1,5 +1,18 @@
 apply plugin: 'com.android.application'
 
+// Firma debug FIJA (2026-11-19): el APK debug SIEMPRE debe firmarse con el
+// keystore fijo restaurado por CI. Sin esta configuración explícita, Gradle
+// usaba su configuración debug por defecto y generaba silenciosamente una
+// llave nueva en cada corrida: ningún APK se instalaba encima del anterior.
+// La contraseña "android" es la contraseña pública por defecto del keystore
+// debug de Android (documentada por Google); no es un secreto.
+// Huella SHA-256 esperada del certificado: CC:57:FB:6A:84:CB:8E:83:14:1C:47:02:E0:69:FE:68:94:52:A8:3C:EA:7B:96:1D:61:AC:9E:7A:5A:61:5B:73
+def debugKeystorePath = System.getenv("DEBUG_KEYSTORE_PATH") ?: "${System.getProperty('user.home')}/.android/debug.keystore"
+def debugKeystoreFile = file(debugKeystorePath)
+if (!debugKeystoreFile.exists()) {
+    throw new GradleException("Falta el keystore debug fijo en ${debugKeystorePath}. La compilación se detiene para no generar una llave distinta: restaura el keystore fijo antes de compilar.")
+}
+
 android {
     namespace = "com.pulso.app"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -16,7 +29,18 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        debug {
+            storeFile debugKeystoreFile
+            storePassword "android"
+            keyAlias "androiddebugkey"
+            keyPassword "android"
+        }
+    }
     buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
