@@ -91,3 +91,13 @@ createRoot(document.getElementById('root')!).render(
     <App />
   </StrictMode>,
 )
+
+// Live Updates (Capgo, Fase 1): confirmar al plugin que el paquete
+// web cargó bien se hace en App.tsx, cuando la pantalla principal ya
+// cargó (loading pasa a false). Si un paquete nuevo no confirma dentro
+// de appReadyTimeout (30 s, ver capacitor.config.ts), el plugin vuelve
+// solo al paquete anterior en el siguiente inicio. No se confirma aquí
+// tras el primer render: un render no garantiza que los datos
+// cargaron, y confirmar antes debilitaría ese seguro. No hace nada en
+// web (sin plugin nativo).
+

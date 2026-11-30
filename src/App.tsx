@@ -24,6 +24,7 @@ import UpdatePrompt from './components/UpdatePrompt'
 import GuestGate from './components/GuestGate'
 import { enterGuestMode, exitGuestMode, isGuestMode, GUEST_PROFILE } from './lib/guest'
 import { checkAppUpdate, type RemoteVersion } from './lib/appUpdate'
+import { checkForLiveUpdate, notifyLiveUpdateReady } from './lib/liveUpdates'
 import { getCurrentUser, getProfile, isAdminUser, isNetworkError, listAllWorkouts, listBusinesses, listChallenges, listPosts, listProfiles, listSessions, listWorkouts, mode, pendingSyncCount, saveProfile, syncOutbox } from './lib/store'
 import type { AuthUser, Business, Challenge, Post, Profile, SessionItem, Workout } from './lib/types'
 import type { RecommendedRoute } from './lib/routes'
@@ -231,6 +232,22 @@ export default function App() {
   }, [])
 
   useEffect(() => { loadAll() }, [loadAll])
+
+  // Live Updates (Capgo, Fase 1): verificar si hay paquete web nuevo
+  // DESPUÉS de que la pantalla principal ya cargó. Primero se confirma
+  // al plugin que este paquete cargó bien (notifyAppReady): si un
+  // paquete nuevo no confirma dentro de appReadyTimeout (30 s), el
+  // plugin vuelve solo al anterior en el siguiente inicio. La descarga
+  // es en segundo plano y se activa al siguiente inicio (next): nunca
+  // se recarga a mitad de sesión ni de grabación GPS. Sin servidor o
+  // sin internet no pasa nada: la app sigue normal.
+  const liveUpdateCheckedRef = useRef(false)
+  useEffect(() => {
+    if (loading || liveUpdateCheckedRef.current) return
+    liveUpdateCheckedRef.current = true
+    notifyLiveUpdateReady()
+    void checkForLiveUpdate()
+  }, [loading])
 
   // Zona por GPS (Isla Mujeres, no "Cancún centro" fijo): la zona
   // por defecto al crear cuenta era siempre "Cancún centro". Si el

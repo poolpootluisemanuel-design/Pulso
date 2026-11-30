@@ -5,12 +5,13 @@
 // entrenamientos de todos requieren la política "admins ven
 // entrenamientos" (schema.sql): si aún no se corrió el esquema
 // nuevo en Supabase, el panel avisa que solo ve los propios.
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { AuthUser, Business, Post, Profile, SessionItem, Workout } from '../lib/types'
 import { ZONES } from '../lib/types'
 import { deletePost, deleteSession, mode, setUserBlocked, updateProfileAsAdmin } from '../lib/store'
 import { formatDate } from '../lib/utils'
 import { postDisplayText } from '../lib/routeShare'
+import { getLiveUpdateInfo, LIVE_UPDATES_CHANNEL, LIVE_UPDATES_ENDPOINT, type LiveUpdateInfo } from '../lib/liveUpdates'
 import { Btn, Card, Empty, Tag, inputCls, selectCls } from './ui'
 
 export default function AdminPanel({
@@ -31,6 +32,14 @@ export default function AdminPanel({
 }) {
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
+  // Versión web activa (Live Updates, Fase 1): si corre la del APK
+  // o un paquete OTA, con su número. En web no hay plugin nativo.
+  const [liveInfo, setLiveInfo] = useState<LiveUpdateInfo | null>(null)
+  useEffect(() => {
+    let alive = true
+    void getLiveUpdateInfo().then((info) => { if (alive) setLiveInfo(info) }).catch(() => undefined)
+    return () => { alive = false }
+  }, [])
   const [confirmId, setConfirmId] = useState<string | null>(null)
   const [blockConfirmId, setBlockConfirmId] = useState<string | null>(null)
   // Edición de perfil (admin): nombre, zona y bio. Correo y contraseña
@@ -118,6 +127,23 @@ export default function AdminPanel({
           </Card>
         ))}
       </div>
+
+      <Card>
+        <h3 className="mb-2 text-lg font-bold">📦 Versión web (Live Updates)</h3>
+        {liveInfo ? (
+          <p className="text-sm text-slate-600">
+            {liveInfo.source === 'ota'
+              ? `Paquete OTA · ${liveInfo.version}`
+              : liveInfo.source === 'builtin'
+                ? `APK (built-in) · ${liveInfo.version}`
+                : `Web (navegador) · ${liveInfo.version}`}
+            {liveInfo.source !== 'web' && ` · canal ${LIVE_UPDATES_CHANNEL}`}
+          </p>
+        ) : (
+          <p className="text-sm text-slate-500">Consultando…</p>
+        )}
+        <p className="mt-1 text-xs text-slate-500">{LIVE_UPDATES_ENDPOINT}</p>
+      </Card>
 
       <Card>
         <h3 className="mb-2 text-lg font-bold">👥 Usuarios ({profiles.length})</h3>
