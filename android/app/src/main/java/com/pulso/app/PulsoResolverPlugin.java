@@ -16,6 +16,11 @@
 //   siguiente cliente; si todas fallan, se devuelve la primera con
 //   su estado de verificación (urlCheck) para el diagnóstico.
 //
+// - P1.6: el resultado lleva urlHash (primeros 8 hex del SHA-256
+//   de la URL resuelta/verificada) para compararlo con el hash de
+//   la URL que pidió el reproductor (PulsoAudioPlugin): si difieren,
+//   la URL se alteró al cruzar el puente Capacitor.
+//
 // - Escalera de clientes (orden fijado por P0, NO el de la spec):
 //   iOS -> ANDROID -> WEB -> VISIONOS. Se devuelve el primer cliente
 //   con playability OK y URL directa de audio. Un cliente OK pero solo
@@ -46,6 +51,7 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 import java.io.IOException;
+import java.security.MessageDigest;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -141,10 +147,13 @@ public class PulsoResolverPlugin extends Plugin {
 
     /** Resuelve un video a su URL directa de audio.
         Devuelve { url, title, author, durationSec, thumbnail, client,
-        itag, mimeType, bitrate, urlCheck } o rechaza con código:
+        itag, mimeType, bitrate, urlCheck, urlHash } o rechaza con código:
         "invalid-video-id" | "network" | "sabr-only" | "no-direct-url".
         urlCheck (P1.4) es el código HTTP de la verificación Range GET
-        de la URL ("206", "403", ...) o "sin-conexion" si falló la red. */
+        de la URL ("206", "403", ...) o "sin-conexion" si falló la red.
+        urlHash (P1.6) son los primeros 8 hex del SHA-256 de la URL
+        resuelta/verificada, para compararla con la que pide el
+        reproductor sin mostrar nunca la URL completa. */
     @PluginMethod
     public void resolve(PluginCall call) {
         String videoId = call.getString("videoId", "");
@@ -317,6 +326,21 @@ public class PulsoResolverPlugin extends Plugin {
         }
     }
 
+    // P1.6 (solo diagnóstico): primeros 8 hex del SHA-256 de una
+    // URL: comparan URLs sin guardarlas ni mostrarlas nunca.
+    private static String shortHash(String value) {
+        if (value == null || value.isEmpty()) return "";
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder();
+            for (int i = 0; i < 4; i++) hex.append(String.format("%02x", digest[i] & 0xFF));
+            return hex.toString();
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
     /** Arma el resultado con la URL elegida y los metadatos del video. */
     private JSObject buildResult(String videoId, JSONObject player, String clientName, JSONObject format, String urlCheck) {
         JSONObject details = player.optJSONObject("videoDetails");
@@ -343,6 +367,7 @@ public class PulsoResolverPlugin extends Plugin {
         result.put("mimeType", mime);
         result.put("bitrate", format.optInt("bitrate", 0));
         result.put("urlCheck", urlCheck);
+        result.put("urlHash", shortHash(format.optString("url", "")));
         return result;
     }
 }

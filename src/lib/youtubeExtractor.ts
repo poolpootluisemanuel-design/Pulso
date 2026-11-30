@@ -107,7 +107,10 @@ export function formatResolveDiagLine(): string {
       const check = n.urlCheck
         ? ` · URL ${n.urlCheck === 'sin-conexion' ? 'sin conexión' : n.urlCheck}`
         : ''
-      phone = `Teléfono: ${n.cliente ?? 'ok'}${secs}${itag}${check}`
+      // P1.6: hash corto de la URL resuelta, para compararlo con el
+      // hash de la URL que pidió el reproductor.
+      const hash = n.urlHash ? ` · hash ${n.urlHash}` : ''
+      phone = `Teléfono: ${n.cliente ?? 'ok'}${secs}${itag}${check}${hash}`
       break
     }
     case 'rechazado': {

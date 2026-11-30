@@ -24,6 +24,10 @@ export interface NativeResolvedAudio {
   /** Estado de la verificación Range GET de la URL (P1.4): código
    *  HTTP ('206', '403', ...) o 'sin-conexion' si falló la red. */
   urlCheck?: string
+  /** Primeros 8 hex del SHA-256 de la URL resuelta (P1.6): para
+   *  compararla con la URL que pidió el reproductor, sin mostrar
+   *  nunca la URL completa. */
+  urlHash?: string
 }
 
 interface PulsoResolverPlugin {
@@ -44,6 +48,8 @@ export interface NativeResolveDiag {
   itag?: number
   /** Estado de la verificación Range GET de la URL (P1.4). */
   urlCheck?: string
+  /** Hash corto de la URL resuelta (P1.6). */
+  urlHash?: string
   /** Milisegundos que tardó el intento (hasta el resultado o el fallo). */
   ms?: number
   codigoError?: string
@@ -109,7 +115,7 @@ export async function resolveNativeVideo(videoId: string): Promise<NativeResolve
       recordNativeDiag({ llamado: true, resultado: 'sin-url', ms })
       return null
     }
-    recordNativeDiag({ llamado: true, resultado: 'ok', cliente: result.client, itag: result.itag, urlCheck: result.urlCheck, ms })
+    recordNativeDiag({ llamado: true, resultado: 'ok', cliente: result.client, itag: result.itag, urlCheck: result.urlCheck, urlHash: result.urlHash, ms })
     return result
   } catch (err) {
     const ms = Date.now() - started
