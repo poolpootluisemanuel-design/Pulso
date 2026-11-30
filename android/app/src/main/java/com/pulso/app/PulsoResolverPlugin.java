@@ -1,0 +1,280 @@
+// Plugin nativo "PulsoResolver" (P1, 2026-11-30): resuelve la URL directa
+// de audio de un video de YouTube desde el propio teléfono, hablando
+// directo con YouTube (youtubei/v1/player) con la IP residencial del
+// teléfono, en vez de pedirle la URL al extractor del VPS (IP Hetzner
+// bloqueada por YouTube). Hallazgo de P0: 28/28 presets resolvieron
+// con el cliente iOS a la primera, sin PO token ni descifrador, así
+// que este plugin NO mintea PO token ni descifra firmas por ahora:
+// solo pide el `player` y se queda con el formato de audio que traiga
+// URL directa. Si YouTube deja de devolver URLs directas, el plugin
+// rechaza con un código claro (sabr-only / no-direct-url) y la web
+// cae al VPS como antes.
+//
+// - Escalera de clientes (orden fijado por P0, NO el de la spec):
+//   iOS -> ANDROID -> WEB -> VISIONOS. Se devuelve el primer cliente
+//   con playability OK y URL directa de audio. Un cliente OK pero solo
+//   SABR (formatos de audio sin URL) no vale: se pasa al siguiente.
+// - Formato elegido: itag 140 (AAC) si trae URL; si no, el de mayor
+//   bitrate con URL directa.
+// - Clave Innertube AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8: es la
+//   clave PÚBLICA de Innertube (la misma de youtubei.js y yt-dlp),
+//   no un secreto: va embebida, sin variables de entorno.
+// - Sin cuentas, sin cookies, sin sesión de Google, sin guardar nada
+//   en disco. La URL resuelta se devuelve al momento de sonar y NO
+//   se cachea (las URLs de googlevideo caducan).
+// - La red VA EN HILO DE FONDO (Executor propio): los métodos
+//   @PluginMethod corren en el hilo principal y una llamada de red
+//   ahí daría NetworkOnMainThreadException. call.resolve() /
+//   call.reject() desde ese hilo lo permite Capacitor.
+// - Registro: MainActivity registra PulsoResolverPlugin antes de
+//   super.onCreate, igual que los otros 4 plugins propios.
+// - Dependencia: okhttp 4.12.0 (android/app/build.gradle).
+// - No toca PulsoAudioPlugin, AudioForegroundService, el Manifest ni
+//   la firma del APK.
+package com.pulso.app;
+
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+import java.io.IOException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+@CapacitorPlugin(name = "PulsoResolver")
+public class PulsoResolverPlugin extends Plugin {
+
+    private static final String PLAYER_URL =
+            "https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
+    private static final MediaType JSON_MEDIA = MediaType.get("application/json; charset=utf-8");
+
+    // ~10 s por cliente, total acotado a ~30 s (4 clientes como mucho).
+    private static final int PER_CLIENT_TIMEOUT_SEC = 10;
+    private static final long TOTAL_BUDGET_MS = 30000;
+
+    // Un solo hilo de fondo para todas las resoluciones (una canción
+    // a la vez, como la cola de MusicPlayer): sin patrón previo en
+    // los plugins actuales, este es el primero.
+    private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
+
+    private static final OkHttpClient HTTP = new OkHttpClient.Builder()
+            .connectTimeout(PER_CLIENT_TIMEOUT_SEC, TimeUnit.SECONDS)
+            .readTimeout(PER_CLIENT_TIMEOUT_SEC, TimeUnit.SECONDS)
+            .callTimeout(PER_CLIENT_TIMEOUT_SEC, TimeUnit.SECONDS)
+            .build();
+
+    /** Configuración de un cliente Innertube de la escalera. */
+    private static final class ClientCfg {
+        final String name;
+        final String clientName;
+        final String clientVersion;
+        final String[][] extra; // pares clave/valor extra del context.client
+
+        ClientCfg(String name, String clientName, String clientVersion, String[][] extra) {
+            this.name = name;
+            this.clientName = clientName;
+            this.clientVersion = clientVersion;
+            this.extra = extra;
+        }
+    }
+
+    // Contextos copiados del probe P0 (que resolvió 28/28 en el A56).
+    // iOS primero: es el que devolvió URL directa a la primera.
+    private static final ClientCfg[] CLIENTS = new ClientCfg[]{
+            new ClientCfg("iOS", "iOS", "20.11.6", new String[][]{
+                    {"deviceModel", "iPhone10,4"},
+                    {"osName", "iOS"},
+                    {"osVersion", "16.7.7.20H330"},
+            }),
+            new ClientCfg("ANDROID", "ANDROID", "21.03.36", new String[][]{
+                    {"androidSdkVersion", "36"},
+            }),
+            new ClientCfg("WEB", "WEB", "2.20260623.01.00", new String[][]{}),
+            new ClientCfg("VISIONOS", "VISIONOS", "1.02", new String[][]{
+                    {"deviceMake", "Apple"},
+                    {"deviceModel", "RealityDevice17,1"},
+                    {"osName", "visionOS"},
+                    {"osVersion", "26.5.23O471"},
+            }),
+    };
+
+    /** Fallo de resolución con código para la web (ver resolve()). */
+    private static final class ResolverException extends Exception {
+        final String code;
+
+        ResolverException(String code, String message) {
+            super(message);
+            this.code = code;
+        }
+    }
+
+    /** Resuelve un video a su URL directa de audio.
+        Devuelve { url, title, author, durationSec, thumbnail, client,
+        itag, mimeType, bitrate } o rechaza con código:
+        "invalid-video-id" | "network" | "sabr-only" | "no-direct-url". */
+    @PluginMethod
+    public void resolve(PluginCall call) {
+        String videoId = call.getString("videoId", "");
+        if (videoId == null || videoId.trim().isEmpty()) {
+            call.reject("videoId vacío", "invalid-video-id");
+            return;
+        }
+        final String id = videoId.trim();
+        EXECUTOR.execute(() -> {
+            try {
+                call.resolve(resolveSync(id));
+            } catch (ResolverException e) {
+                call.reject(e.getMessage(), e.code);
+            } catch (Exception e) {
+                call.reject("Error inesperado resolviendo el video: " + e.getMessage(), "no-direct-url");
+            }
+        });
+    }
+
+    /** Recorre la escalera hasta el primer cliente con URL directa. */
+    private JSObject resolveSync(String videoId) throws ResolverException {
+        long started = System.currentTimeMillis();
+        StringBuilder notes = new StringBuilder();
+        boolean sawSabrOnly = false;
+        boolean sawNetworkError = false;
+        boolean sawOk = false;
+
+        for (ClientCfg client : CLIENTS) {
+            if (System.currentTimeMillis() - started > TOTAL_BUDGET_MS - 2000) {
+                notes.append("tiempo total agotado antes de ").append(client.name).append("; ");
+                break;
+            }
+            try {
+                JSONObject player = postPlayer(client, videoId);
+                JSONObject playability = player.optJSONObject("playabilityStatus");
+                String status = playability != null ? playability.optString("status", "?") : "?";
+                String reason = playability != null ? playability.optString("reason", "") : "";
+                if (!"OK".equals(status)) {
+                    notes.append(client.name).append(": ").append(status);
+                    if (!reason.isEmpty()) notes.append(" (").append(reason).append(")");
+                    notes.append("; ");
+                    continue;
+                }
+                sawOk = true;
+                JSONObject streaming = player.optJSONObject("streamingData");
+                JSONArray adaptive = streaming != null ? streaming.optJSONArray("adaptiveFormats") : null;
+                int audioCount = 0;
+                JSONObject best = null;      // mejor formato CON url (máx. bitrate)
+                JSONObject itag140 = null;   // itag 140 AAC con url, si existe
+                if (adaptive != null) {
+                    for (int i = 0; i < adaptive.length(); i++) {
+                        JSONObject f = adaptive.optJSONObject(i);
+                        if (f == null) continue;
+                        if (!f.optString("mimeType", "").contains("audio")) continue;
+                        audioCount++;
+                        if (!f.has("url")) continue; // sin URL directa: SABR o con firma
+                        if (f.optInt("itag", 0) == 140) itag140 = f;
+                        if (best == null || f.optInt("bitrate", 0) > best.optInt("bitrate", 0)) best = f;
+                    }
+                }
+                JSONObject chosen = itag140 != null ? itag140 : best;
+                if (chosen != null) {
+                    return buildResult(videoId, player, client.name, chosen);
+                }
+                if (audioCount > 0) {
+                    // OK con formatos de audio pero ninguno con URL
+                    // directa: SABR. Se prueba el siguiente cliente.
+                    sawSabrOnly = true;
+                    notes.append(client.name).append(": OK sin URL directa (SABR); ");
+                } else {
+                    notes.append(client.name).append(": OK sin formatos de audio; ");
+                }
+            } catch (IOException e) {
+                sawNetworkError = true;
+                notes.append(client.name).append(": red (")
+                        .append(e.getClass().getSimpleName()).append("); ");
+            } catch (JSONException e) {
+                notes.append(client.name).append(": respuesta no válida; ");
+            }
+        }
+
+        String detail = notes.toString().trim();
+        if (sawSabrOnly) {
+            throw new ResolverException("sabr-only",
+                    "YouTube solo devolvió audio SABR (sin URL directa) en este teléfono. " + detail);
+        }
+        if (sawNetworkError && !sawOk) {
+            throw new ResolverException("network",
+                    "Sin respuesta de YouTube desde el teléfono. " + detail);
+        }
+        throw new ResolverException("no-direct-url",
+                "Ningún cliente devolvió audio con URL directa. " + detail);
+    }
+
+    /** POST youtubei/v1/player para un cliente y devuelve el JSON. */
+    private JSONObject postPlayer(ClientCfg client, String videoId) throws IOException, JSONException {
+        JSONObject contextClient = new JSONObject();
+        contextClient.put("clientName", client.clientName);
+        contextClient.put("clientVersion", client.clientVersion);
+        contextClient.put("hl", "es");
+        contextClient.put("gl", "MX");
+        for (String[] pair : client.extra) {
+            if ("androidSdkVersion".equals(pair[0])) {
+                contextClient.put(pair[0], Integer.parseInt(pair[1]));
+            } else {
+                contextClient.put(pair[0], pair[1]);
+            }
+        }
+        JSONObject body = new JSONObject();
+        body.put("context", new JSONObject().put("client", contextClient));
+        body.put("videoId", videoId);
+
+        Request request = new Request.Builder()
+                .url(PLAYER_URL)
+                .header("Content-Type", "application/json")
+                .header("User-Agent", "Mozilla/5.0")
+                .post(RequestBody.create(body.toString(), JSON_MEDIA))
+                .build();
+        try (Response resp = HTTP.newCall(request).execute()) {
+            if (!resp.isSuccessful) throw new IOException("HTTP " + resp.code());
+            String text = resp.body() != null ? resp.body().string() : "";
+            return new JSONObject(text);
+        }
+    }
+
+    /** Arma el resultado con la URL elegida y los metadatos del video. */
+    private JSObject buildResult(String videoId, JSONObject player, String clientName, JSONObject format) {
+        JSONObject details = player.optJSONObject("videoDetails");
+        String title = details != null ? details.optString("title", "") : "";
+        String author = details != null ? details.optString("author", "") : "";
+        int durationSec = 0;
+        if (details != null) {
+            try {
+                durationSec = Integer.parseInt(details.optString("lengthSeconds", "0"));
+            } catch (NumberFormatException ignored) { /* queda 0 */ }
+        }
+        String mime = format.optString("mimeType", "");
+        int semi = mime.indexOf(';');
+        if (semi >= 0) mime = mime.substring(0, semi);
+
+        JSObject result = new JSObject();
+        result.put("url", format.optString("url", ""));
+        result.put("title", title.isEmpty() ? "Video de YouTube" : title);
+        result.put("author", author);
+        result.put("durationSec", durationSec);
+        result.put("thumbnail", "https://i.ytimg.com/vi/" + videoId + "/mqdefault.jpg");
+        result.put("client", clientName);
+        result.put("itag", format.optInt("itag", 0));
+        result.put("mimeType", mime);
+        result.put("bitrate", format.optInt("bitrate", 0));
+        return result;
+    }
+}

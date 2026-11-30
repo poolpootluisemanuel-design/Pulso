@@ -1,3 +1,8 @@
+// P1: primero se intenta resolver en el propio teléfono (plugin
+// nativo PulsoResolver, IP residencial); si falla o no está
+// disponible, se cae al VPS exactamente como antes.
+import { resolveNativeVideo } from './youtubeResolverNative'
+
 // Extractor de YouTube (servicio en el VPS del usuario):
 // resuelve la URL directa de audio de un video o la lista de videos
 // de una playlist, para que la app la pase a su <audio> y suene en
@@ -98,6 +103,26 @@ export async function checkExtractorHealth(): Promise<boolean> {
 
 /** Resuelve un video a su URL directa de audio. */
 export async function resolveVideo(id: string): Promise<ResolvedAudio> {
+  try {
+    const native = await resolveNativeVideo(id)
+    if (native) {
+      return {
+        url: native.url,
+        title: native.title || 'Video de YouTube',
+        author: native.author,
+        // durationSec 0 (lengthSeconds ausente o no numérico en el
+        // plugin) no es una duración real: se pasa como undefined para
+        // no pisar la duración conocida de la playlist en MusicPlayer.
+        durationSec:
+          typeof native.durationSec === 'number' && native.durationSec > 0
+            ? native.durationSec
+            : undefined,
+        thumbnail: native.thumbnail || ytThumbnail(id),
+      }
+    }
+  } catch {
+    // El resolver del teléfono falló: se intenta el VPS como antes.
+  }
   const data = (await fetchExtractor(`/resolve?id=${encodeURIComponent(id)}`)) as {
     url?: string
     title?: string
