@@ -368,6 +368,15 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
   // las URLs para no mostrarla nunca completa en la UI ni en el
   // reporte.
   const [playerErrorLine, setPlayerErrorLine] = useState<string | null>(null)
+  // P1.6: qué pidió el reproductor por HTTP cuando falló (código de
+  // respuesta + hash corto de la URL pedida). null = aún no hubo
+  // fallo con ese dato en esta canción (plugin viejo, o el error
+  // llegó antes de la primera petición); se reescribe en cada
+  // intento para no mostrar nunca un diagnóstico viejo. Comparar
+  // con el hash de la línea «Resolver:»: si difieren, la URL se
+  // alteró al cruzar el puente; si coinciden y el código es 403,
+  // googlevideo rechaza la URL que pide el teléfono.
+  const [playerHttpLine, setPlayerHttpLine] = useState<string | null>(null)
   // P1.3: resultado de probar la misma URL en el <audio> web cuando
   // ExoPlayer falló. null = aún no se probó en esta canción; se
   // reescribe en cada intento. Solo lleva el resultado y el código
@@ -396,7 +405,15 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     if (!message) return null
     const noUrls = message.replace(/https?:\/\/\S+/g, '(url)').replace(/\s+/g, ' ').trim()
     if (!noUrls) return null
-    return `Reproductor: ${noUrls.slice(0, 120)}`
+    return `Reproductor: ${noUrls.slice(0, 200)}`
+  }
+  // P1.6: línea con la última petición HTTP del reproductor (código
+  // + hash corto de la URL pedida). null = sin dato (no aparece la
+  // línea). httpCode -1 = la petición ni salió (sin conexión).
+  function formatPlayerHttpLine(httpCode: number | undefined, urlHash: string | undefined): string | null {
+    if (httpCode === undefined && !urlHash) return null
+    const code = httpCode === -1 ? 'sin conexión' : httpCode !== undefined ? String(httpCode) : 'sin datos'
+    return `HTTP jugador: ${code}${urlHash ? ` · url ${urlHash}` : ''}`
   }
   // ¿Responde el servidor? null = revisando aún.
   const [diagServerOk, setDiagServerOk] = useState<boolean | null>(null)
@@ -630,6 +647,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     setYtDiag(null)
     setResolverLine(null)
     setPlayerErrorLine(null)
+    setPlayerHttpLine(null)
     // P1.3: el respaldo web es por canción; la nueva parte de cero
     // (cancela el probe en curso: un finish() tardío no debe tocar
     // la canción nueva).
@@ -658,9 +676,9 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
   // avanzar la cola igual que el onEnded del <audio>, o avisar si
   // el extractor falló. El handler vive en un ref para no
   // re-suscribirse con valores desfasados.
-  const playerEventRef = useRef<(ev: { type: PlayerEventType; message?: string }) => void>(() => undefined)
+  const playerEventRef = useRef<(ev: { type: PlayerEventType; message?: string; httpCode?: number; urlHash?: string }) => void>(() => undefined)
   useEffect(() => {
-    playerEventRef.current = (ev: { type: PlayerEventType; message?: string }) => {
+    playerEventRef.current = (ev: { type: PlayerEventType; message?: string; httpCode?: number; urlHash?: string }) => {
       if (ev.type === 'ended') {
         if (sourceRef.current === 'youtube' && ytQueue.length > 1) {
           setYtQueueIndex((i) => (i + 1) % ytQueue.length)
@@ -674,6 +692,9 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
           // P1.2: guardar el mensaje real de ExoPlayer para el
           // diagnóstico (sin inventar el texto del error).
           setPlayerErrorLine(shortPlayerError(ev.message) ?? 'Reproductor: error sin mensaje')
+          // P1.6: qué pidió el reproductor por HTTP (código + hash
+          // de URL) para comparar con el hash de la línea Resolver.
+          setPlayerHttpLine(formatPlayerHttpLine(ev.httpCode, ev.urlHash))
           // P1.3: antes de dar el error, probar la misma URL en el
           // <audio> web. Si el respaldo ya suena, un error nativo
           // repetido no debe matarlo; si la prueba está en curso,
@@ -906,6 +927,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
       `App: build ${APP_BUILD}.`,
       ...(resolverLine ? [`Resolver: ${resolverLine}`] : []),
       ...(playerErrorLine ? [playerErrorLine] : []),
+      ...(playerHttpLine ? [playerHttpLine] : []),
       ...(webAudioLine ? [webAudioLine] : []),
     ].join('\n')
   }
@@ -955,6 +977,8 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     setResolverLine('Teléfono: resolviendo…')
     // P1.2: tampoco vale el error viejo del reproductor.
     setPlayerErrorLine(null)
+    // P1.6: tampoco vale el registro HTTP viejo del reproductor.
+    setPlayerHttpLine(null)
     // P1.3: tampoco vale el resultado viejo del respaldo web.
     setWebAudioLine(null)
     cancelWebAudioProbe()
@@ -1088,6 +1112,8 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     if (parsed.kind === 'video') setResolverLine('Teléfono: resolviendo…')
     // P1.2: tampoco vale el error viejo del reproductor.
     if (parsed.kind === 'video') setPlayerErrorLine(null)
+    // P1.6: tampoco vale el registro HTTP viejo del reproductor.
+    if (parsed.kind === 'video') setPlayerHttpLine(null)
     // P1.3: tampoco vale el resultado viejo del respaldo web.
     if (parsed.kind === 'video') {
       setWebAudioLine(null)
@@ -1634,6 +1660,12 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
                   cuando falló la reproducción en el último intento. */}
               {playerErrorLine && (
                 <p className="rounded-xl bg-slate-100 p-2 text-xs text-slate-600">{playerErrorLine}</p>
+              )}
+              {/* P1.6: qué pidió el reproductor por HTTP cuando falló
+                  (código + hash corto de la URL pedida). Solo
+                  aparece si el plugin nuevo reportó el dato. */}
+              {playerHttpLine && (
+                <p className="rounded-xl bg-slate-100 p-2 text-xs text-slate-600">{playerHttpLine}</p>
               )}
               {/* P1.3: qué pasó al probar la misma URL en el <audio>
                   web cuando ExoPlayer falló (respaldo en primer
