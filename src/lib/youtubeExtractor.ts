@@ -102,7 +102,12 @@ export function formatResolveDiagLine(): string {
     case 'ok': {
       const secs = typeof n.ms === 'number' ? ` · ${(n.ms / 1000).toFixed(1)} s` : ''
       const itag = typeof n.itag === 'number' ? ` · itag ${n.itag}` : ''
-      phone = `Teléfono: ${n.cliente ?? 'ok'}${secs}${itag}`
+      // P1.4: sufijo de verificación de la URL (código HTTP real o
+      // 'sin conexión'); la URL completa nunca aparece en UI.
+      const check = n.urlCheck
+        ? ` · URL ${n.urlCheck === 'sin-conexion' ? 'sin conexión' : n.urlCheck}`
+        : ''
+      phone = `Teléfono: ${n.cliente ?? 'ok'}${secs}${itag}${check}`
       break
     }
     case 'rechazado': {

@@ -10,6 +10,12 @@
 // rechaza con un código claro (sabr-only / no-direct-url) y la web
 // cae al VPS como antes.
 //
+// - P1.4: la URL elegida se verifica con un Range GET corto antes
+//   de devolverla (código HTTP real: 206/200 buena, 403/404
+//   rechazada, sin conexión si falló la red). Si falla, se prueba el
+//   siguiente cliente; si todas fallan, se devuelve la primera con
+//   su estado de verificación (urlCheck) para el diagnóstico.
+//
 // - Escalera de clientes (orden fijado por P0, NO el de la spec):
 //   iOS -> ANDROID -> WEB -> VISIONOS. Se devuelve el primer cliente
 //   con playability OK y URL directa de audio. Un cliente OK pero solo
@@ -65,6 +71,10 @@ public class PulsoResolverPlugin extends Plugin {
     private static final int PER_CLIENT_TIMEOUT_SEC = 10;
     private static final long TOTAL_BUDGET_MS = 30000;
 
+    // Verificación de URL (P1.4): un Range GET corto por cliente,
+    // timeout 5 s. Si la URL no carga (403 por IP ligada, 404, sin
+    // conexión), se prueba el siguiente cliente del ladder.
+
     // Un solo hilo de fondo para todas las resoluciones (una canción
     // a la vez, como la cola de MusicPlayer): sin patrón previo en
     // los plugins actuales, este es el primero.
@@ -74,6 +84,14 @@ public class PulsoResolverPlugin extends Plugin {
             .connectTimeout(PER_CLIENT_TIMEOUT_SEC, TimeUnit.SECONDS)
             .readTimeout(PER_CLIENT_TIMEOUT_SEC, TimeUnit.SECONDS)
             .callTimeout(PER_CLIENT_TIMEOUT_SEC, TimeUnit.SECONDS)
+            .build();
+
+    // Cliente aparte para la verificación de URL (P1.4): timeout
+    // corto, 5 s. Mismo OkHttp, sin compartir el de player.
+    private static final OkHttpClient VERIFY_HTTP = new OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .callTimeout(5, TimeUnit.SECONDS)
             .build();
 
     /** Configuración de un cliente Innertube de la escalera. */
@@ -123,8 +141,10 @@ public class PulsoResolverPlugin extends Plugin {
 
     /** Resuelve un video a su URL directa de audio.
         Devuelve { url, title, author, durationSec, thumbnail, client,
-        itag, mimeType, bitrate } o rechaza con código:
-        "invalid-video-id" | "network" | "sabr-only" | "no-direct-url". */
+        itag, mimeType, bitrate, urlCheck } o rechaza con código:
+        "invalid-video-id" | "network" | "sabr-only" | "no-direct-url".
+        urlCheck (P1.4) es el código HTTP de la verificación Range GET
+        de la URL ("206", "403", ...) o "sin-conexion" si falló la red. */
     @PluginMethod
     public void resolve(PluginCall call) {
         String videoId = call.getString("videoId", "");
@@ -144,13 +164,18 @@ public class PulsoResolverPlugin extends Plugin {
         });
     }
 
-    /** Recorre la escalera hasta el primer cliente con URL directa. */
+    /** Recorre la escalera hasta el primer cliente con URL directa
+        que además pase la verificación Range GET (P1.4). Si todas
+        las URLs fallan la verificación, devuelve la del primer
+        cliente que resolvió (con su estado de verificación), para
+        no empeorar el comportamiento actual. */
     private JSObject resolveSync(String videoId) throws ResolverException {
         long started = System.currentTimeMillis();
         StringBuilder notes = new StringBuilder();
         boolean sawSabrOnly = false;
         boolean sawNetworkError = false;
         boolean sawOk = false;
+        JSObject fallback = null; // primer cliente con URL, por si todas fallan la verificación
 
         for (ClientCfg client : CLIENTS) {
             if (System.currentTimeMillis() - started > TOTAL_BUDGET_MS - 2000) {
@@ -187,7 +212,22 @@ public class PulsoResolverPlugin extends Plugin {
                 }
                 JSONObject chosen = itag140 != null ? itag140 : best;
                 if (chosen != null) {
-                    return buildResult(videoId, player, client.name, chosen);
+                    // P1.4: verificar la URL antes de devolverla. Las
+                    // URLs de googlevideo van ligadas a la IP del
+                    // teléfono: si la IP cambió entre resolver y sonar,
+                    // ExoPlayer y el <audio> web fallan con 403.
+                    int code = verifyUrl(chosen.optString("url", ""));
+                    String check = code < 0 ? "sin-conexion" : String.valueOf(code);
+                    if (code >= 200 && code < 300) {
+                        return buildResult(videoId, player, client.name, chosen, check);
+                    }
+                    // URL rechazada o sin conexión: se guarda como
+                    // respaldo y se prueba el siguiente cliente.
+                    if (fallback == null) {
+                        fallback = buildResult(videoId, player, client.name, chosen, check);
+                    }
+                    notes.append(client.name).append(": URL ").append(check).append("; ");
+                    continue;
                 }
                 if (audioCount > 0) {
                     // OK con formatos de audio pero ninguno con URL
@@ -204,6 +244,13 @@ public class PulsoResolverPlugin extends Plugin {
             } catch (JSONException e) {
                 notes.append(client.name).append(": respuesta no válida; ");
             }
+        }
+
+        // P1.4: si ningún cliente verificó bien, se devuelve la URL
+        // del primero que resolvió (con su estado de verificación):
+        // el fallback al VPS y los reintentos de la web siguen intactos.
+        if (fallback != null) {
+            return fallback;
         }
 
         String detail = notes.toString().trim();
@@ -250,8 +297,28 @@ public class PulsoResolverPlugin extends Plugin {
         }
     }
 
+    /** Verificación de URL (P1.4): Range GET corto (solo los
+        primeros 4096 bytes) con el mismo OkHttp. Devuelve el código
+        HTTP (206/200 = buena; 403/404 = rechazada) o -1 si hubo
+        error de red/timeout. Solo importan los headers: la respuesta
+        se cierra sin leer el cuerpo. */
+    private int verifyUrl(String url) {
+        if (url == null || url.isEmpty()) return -1;
+        Request request = new Request.Builder()
+                .url(url)
+                .header("Range", "bytes=0-4095")
+                .header("User-Agent", "Mozilla/5.0")
+                .get()
+                .build();
+        try (Response resp = VERIFY_HTTP.newCall(request).execute()) {
+            return resp.code();
+        } catch (IOException e) {
+            return -1;
+        }
+    }
+
     /** Arma el resultado con la URL elegida y los metadatos del video. */
-    private JSObject buildResult(String videoId, JSONObject player, String clientName, JSONObject format) {
+    private JSObject buildResult(String videoId, JSONObject player, String clientName, JSONObject format, String urlCheck) {
         JSONObject details = player.optJSONObject("videoDetails");
         String title = details != null ? details.optString("title", "") : "";
         String author = details != null ? details.optString("author", "") : "";
@@ -275,6 +342,7 @@ public class PulsoResolverPlugin extends Plugin {
         result.put("itag", format.optInt("itag", 0));
         result.put("mimeType", mime);
         result.put("bitrate", format.optInt("bitrate", 0));
+        result.put("urlCheck", urlCheck);
         return result;
     }
 }

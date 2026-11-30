@@ -21,6 +21,9 @@ export interface NativeResolvedAudio {
   mimeType: string
   /** Bitrate en bps, tal como lo devuelve YouTube. */
   bitrate: number
+  /** Estado de la verificación Range GET de la URL (P1.4): código
+   *  HTTP ('206', '403', ...) o 'sin-conexion' si falló la red. */
+  urlCheck?: string
 }
 
 interface PulsoResolverPlugin {
@@ -39,6 +42,8 @@ export interface NativeResolveDiag {
   resultado: NativeResolveResult
   cliente?: string
   itag?: number
+  /** Estado de la verificación Range GET de la URL (P1.4). */
+  urlCheck?: string
   /** Milisegundos que tardó el intento (hasta el resultado o el fallo). */
   ms?: number
   codigoError?: string
@@ -104,7 +109,7 @@ export async function resolveNativeVideo(videoId: string): Promise<NativeResolve
       recordNativeDiag({ llamado: true, resultado: 'sin-url', ms })
       return null
     }
-    recordNativeDiag({ llamado: true, resultado: 'ok', cliente: result.client, itag: result.itag, ms })
+    recordNativeDiag({ llamado: true, resultado: 'ok', cliente: result.client, itag: result.itag, urlCheck: result.urlCheck, ms })
     return result
   } catch (err) {
     const ms = Date.now() - started
