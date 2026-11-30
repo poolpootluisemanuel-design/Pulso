@@ -30,7 +30,8 @@
 //   antes de super.onCreate; `cap sync` NO lo registra solo, igual
 //   que DeviceMusicPlugin y StepCounterPlugin.
 // - Sin dependencias más allá de Android + Capacitor + androidx.media
-//   (sesión) + androidx.media3 (ExoPlayer).
+//   (sesión) + androidx.media3 (ExoPlayer) + okhttp (P1.5: ExoPlayer
+//   descarga por OkHttp, misma pila que el resolver).
 package com.pulso.app;
 
 import android.content.Context;
@@ -45,12 +46,18 @@ import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.datasource.DataSource;
+import androidx.media3.datasource.DefaultDataSource;
+import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.util.concurrent.TimeUnit;
+import okhttp3.OkHttpClient;
 
 @CapacitorPlugin(name = "PulsoAudio")
 public class PulsoAudioPlugin extends Plugin {
@@ -64,6 +71,16 @@ public class PulsoAudioPlugin extends Plugin {
     // Reproductor nativo (una sola instancia para toda la app).
     private static ExoPlayer player;
     private static String currentUrl;
+
+    // P1.5: cliente OkHttp para que ExoPlayer descargue el audio con la
+    // misma pila de red que el resolver (P1.4 verificó 206 por OkHttp
+    // mientras ExoPlayer con su pila por defecto daba "Source error").
+    // SIN callTimeout: un stream largo no puede tener límite de llamada
+    // total, lo cortaría a los N segundos; solo connect/read (10 s).
+    private static final OkHttpClient PLAYER_HTTP = new OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .build();
 
     public static MediaSessionCompat.Token getSessionToken() {
         return mediaSession != null ? mediaSession.getSessionToken() : null;
@@ -146,7 +163,20 @@ public class PulsoAudioPlugin extends Plugin {
     private void ensurePlayer() {
         if (player != null) return;
         Context ctx = getContext();
-        ExoPlayer p = new ExoPlayer.Builder(ctx).build();
+        // P1.5: ExoPlayer descarga por OkHttp (misma pila que el
+        // resolver) en vez de su HttpDataSource por defecto.
+        // DefaultDataSource delega http/https a OkHttp y deja las
+        // URLs locales (content://, file://) con sus fuentes de
+        // siempre: las canciones locales no pasan por OkHttp.
+        // Mismo User-Agent que la verificación del resolver (P1.4):
+        // sin esto OkHttp mandaría "okhttp/4.12.0" y la URL que el
+        // resolver verificó con "Mozilla/5.0" podría responder distinto.
+        DataSource.Factory dataSourceFactory = new DefaultDataSource.Factory(
+                ctx, new OkHttpDataSource.Factory(PLAYER_HTTP)
+                        .setUserAgent("Mozilla/5.0"));
+        ExoPlayer p = new ExoPlayer.Builder(ctx)
+                .setMediaSourceFactory(new DefaultMediaSourceFactory(dataSourceFactory))
+                .build();
         // Pantalla apagada: sin wake mode el reproductor no mantiene
         // despiertos CPU ni WiFi y el stream remoto se corta al apagar
         // la pantalla. NETWORK mantiene ambos mientras carga y suena;
