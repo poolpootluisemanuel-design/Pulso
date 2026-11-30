@@ -48,7 +48,7 @@ import { Btn, Field, inputCls } from './ui'
 import { IconArrowDown, IconArrowUp, IconChevronDown, IconChevronUp, IconPause, IconPlay, IconSkipBack, IconSkipForward, IconX } from './icons'
 import { startAudioService, stopAudioService, updateMedia, addMediaControlListener, audioServiceSupported, playNativeUrl, pauseNative, seekNative, getNativePosition, addPlayerEventListener } from '../lib/audioService'
 import type { MediaControlAction, PlayerEventType } from '../lib/audioService'
-import { listPlaylist, resolveVideo, ytThumbnail, checkExtractorHealth, ExtractorError, type ExtractorTrack } from '../lib/youtubeExtractor'
+import { listPlaylist, resolveVideo, ytThumbnail, checkExtractorHealth, formatResolveDiagLine, ExtractorError, type ExtractorTrack } from '../lib/youtubeExtractor'
 import { openExternalUrl } from '../lib/openExternal'
 import { APP_BUILD } from '../lib/appUpdate'
 
@@ -355,6 +355,11 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     resolve: 'No se pudo resolver el video.',
   }
   const [ytDiag, setYtDiag] = useState<YtDiag | null>(null)
+  // P1.1: qué hizo el resolver del teléfono en el último intento
+  // (línea visible junto a la caja de diagnóstico). null = aún no
+  // hubo intento en esta canción; se reescribe en cada intento para
+  // no mostrar nunca un diagnóstico viejo.
+  const [resolverLine, setResolverLine] = useState<string | null>(null)
   // ¿Responde el servidor? null = revisando aún.
   const [diagServerOk, setDiagServerOk] = useState<boolean | null>(null)
   const [diagRetrying, setDiagRetrying] = useState(false)
@@ -578,6 +583,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     ytLastPosRef.current = 0
     ytStallPollsRef.current = 0
     setYtDiag(null)
+    setResolverLine(null)
     setDiagAllFailed(false)
     setShowReport(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -724,6 +730,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
       `Error: ${cause}`,
       `Hora: ${dateStr}.`,
       `App: build ${APP_BUILD}.`,
+      ...(resolverLine ? [`Resolver: ${resolverLine}`] : []),
     ].join('\n')
   }
 
@@ -768,6 +775,8 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     if (ytResolvedForRef.current === track.id && ytAudioUrl) return
     let cancelled = false
     setYtResolving(true)
+    // P1.1: el diagnóstico viejo no vale para este intento.
+    setResolverLine('Teléfono: resolviendo…')
     resolveVideo(track.id)
       .then((r) => {
         if (cancelled) return
@@ -781,6 +790,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
         ytAutoRetryCountRef.current = 0
         ytFailedIdsRef.current.delete(track.id)
         setYtDiag(null)
+        setResolverLine(formatResolveDiagLine())
         setDiagAllFailed(false)
         setYtStalled(false)
         ytStalledRef.current = false
@@ -788,6 +798,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
       .catch((err) => {
         if (cancelled) return
         setYtResolving(false)
+        setResolverLine(formatResolveDiagLine())
         handleYtFailure(err)
       })
     return () => { cancelled = true }
@@ -892,9 +903,12 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     setCustomErr('')
     update({ customUrl: customInput.trim(), customLabel: parsed.kind === 'playlist' ? 'Mi playlist de YouTube' : 'Mi video de YouTube' })
     setYtResolving(true)
+    // P1.1: el diagnóstico viejo no vale para este intento.
+    if (parsed.kind === 'video') setResolverLine('Teléfono: resolviendo…')
     try {
       if (parsed.kind === 'video') {
         const r = await resolveVideo(parsed.id)
+        setResolverLine(formatResolveDiagLine())
         addYtTrack({ id: parsed.id, title: r.title, durationSec: r.durationSec, thumbnail: ytThumbnail(parsed.id) })
       } else {
         const tracks = await listPlaylist(parsed.id)
@@ -914,6 +928,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
         setPlaying(true)
       }
     } catch (err) {
+      if (parsed.kind === 'video') setResolverLine(formatResolveDiagLine())
       handleYtFailure(err, false)
     } finally {
       setYtResolving(false)
@@ -1396,6 +1411,13 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
                     </>
                   )}
                 </div>
+              )}
+              {/* P1.1: qué hizo el resolver del teléfono en el último
+                  intento (y si cayó al VPS, qué devolvió). Se ve
+                  también cuando sonó bien: ahí no hay caja de error
+                  y esta es la única huella del plugin. */}
+              {resolverLine && (
+                <p className="rounded-xl bg-slate-100 p-2 text-xs text-slate-600">{resolverLine}</p>
               )}
               {diagAllFailed && (
                 <div className="space-y-2 rounded-xl bg-amber-50 p-3">

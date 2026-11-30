@@ -1,7 +1,7 @@
 // P1: primero se intenta resolver en el propio teléfono (plugin
 // nativo PulsoResolver, IP residencial); si falla o no está
 // disponible, se cae al VPS exactamente como antes.
-import { resolveNativeVideo } from './youtubeResolverNative'
+import { getLastNativeResolveDiag, resolveNativeVideo } from './youtubeResolverNative'
 
 // Extractor de YouTube (servicio en el VPS del usuario):
 // resuelve la URL directa de audio de un video o la lista de videos
@@ -49,6 +49,83 @@ export class ExtractorError extends Error {
     this.status = status
     this.code = code ?? (status !== undefined ? `extractor ${status}` : 'error')
   }
+}
+
+/** Por qué camino se resolvió el último video (P1.1, solo
+ *  diagnóstico: no cambia cómo suena nada). */
+export interface ResolvePathDiag {
+  via: 'nativo' | 'vps' | 'ninguno'
+  /** Qué devolvió el VPS cuando se cayó a él: 'ok', el código HTTP
+   *  ('401', '502', '500'…), 'sin-respuesta' (red/timeout) o
+   *  'sin-url' (respondió sin URL de audio). */
+  vpsResultado?: 'ok' | '401' | '502' | 'sin-respuesta' | 'sin-url' | string
+}
+
+let lastResolvePathDiag: ResolvePathDiag = { via: 'ninguno' }
+
+/** Último camino de resolución (copia). */
+export function getLastResolvePathDiag(): ResolvePathDiag {
+  return { ...lastResolvePathDiag }
+}
+
+/** Limpia el camino de resolución (al iniciar un intento nuevo). */
+export function clearResolvePathDiag(): void {
+  lastResolvePathDiag = { via: 'ninguno' }
+}
+
+/** Registrar el camino sin romper nunca la resolución. */
+function recordPathDiag(diag: ResolvePathDiag): void {
+  try {
+    lastResolvePathDiag = diag
+  } catch {
+    // Registrar no puede tumbar que suene la música.
+  }
+}
+
+function vpsResultFromError(err: unknown): string {
+  if (err instanceof ExtractorError) {
+    if (err.status !== undefined) return String(err.status)
+    if (err.kind === 'network') return 'sin-respuesta'
+    return err.kind
+  }
+  return 'sin-respuesta'
+}
+
+/** Una línea en palabras simples con lo que hizo el resolver del
+ *  teléfono y, si cayó al VPS, qué devolvió este. Para la caja de
+ *  diagnóstico del reproductor. */
+export function formatResolveDiagLine(): string {
+  const n = getLastNativeResolveDiag()
+  const p = getLastResolvePathDiag()
+  let phone: string
+  switch (n.resultado) {
+    case 'ok': {
+      const secs = typeof n.ms === 'number' ? ` · ${(n.ms / 1000).toFixed(1)} s` : ''
+      const itag = typeof n.itag === 'number' ? ` · itag ${n.itag}` : ''
+      phone = `Teléfono: ${n.cliente ?? 'ok'}${secs}${itag}`
+      break
+    }
+    case 'rechazado': {
+      const why = n.codigoError ?? (n.mensajeError ? n.mensajeError.slice(0, 80) : undefined) ?? 'error'
+      phone = `Teléfono: falló (${why})`
+      break
+    }
+    case 'timeout-40s':
+      phone = 'Teléfono: sin respuesta en 40 s'
+      break
+    case 'sin-url':
+      phone = 'Teléfono: sin URL de audio'
+      break
+    case 'no-nativo':
+    default:
+      phone = 'Teléfono: no disponible'
+      break
+  }
+  if (p.via === 'vps' && p.vpsResultado) {
+    const vps = p.vpsResultado === 'sin-respuesta' ? 'sin respuesta' : p.vpsResultado
+    return `${phone} · VPS: ${vps}`
+  }
+  return phone
 }
 
 // Dirección pública del extractor; se puede cambiar por build con
@@ -103,9 +180,11 @@ export async function checkExtractorHealth(): Promise<boolean> {
 
 /** Resuelve un video a su URL directa de audio. */
 export async function resolveVideo(id: string): Promise<ResolvedAudio> {
+  recordPathDiag({ via: 'ninguno' })
   try {
     const native = await resolveNativeVideo(id)
     if (native) {
+      recordPathDiag({ via: 'nativo' })
       return {
         url: native.url,
         title: native.title || 'Video de YouTube',
@@ -123,13 +202,28 @@ export async function resolveVideo(id: string): Promise<ResolvedAudio> {
   } catch {
     // El resolver del teléfono falló: se intenta el VPS como antes.
   }
-  const data = (await fetchExtractor(`/resolve?id=${encodeURIComponent(id)}`)) as {
+  let data: {
     url?: string
     title?: string
     author?: string
     duration?: number
   }
-  if (!data.url) throw new ExtractorError('resolve', 'extractor sin URL de audio')
+  try {
+    data = (await fetchExtractor(`/resolve?id=${encodeURIComponent(id)}`)) as {
+      url?: string
+      title?: string
+      author?: string
+      duration?: number
+    }
+  } catch (err) {
+    recordPathDiag({ via: 'vps', vpsResultado: vpsResultFromError(err) })
+    throw err
+  }
+  if (!data.url) {
+    recordPathDiag({ via: 'vps', vpsResultado: 'sin-url' })
+    throw new ExtractorError('resolve', 'extractor sin URL de audio')
+  }
+  recordPathDiag({ via: 'vps', vpsResultado: 'ok' })
   return {
     url: data.url,
     title: data.title || 'Video de YouTube',

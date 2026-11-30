@@ -29,6 +29,47 @@ interface PulsoResolverPlugin {
 
 const PulsoResolver = registerPlugin<PulsoResolverPlugin>('PulsoResolver')
 
+/** Resultado del último intento de resolver en el teléfono (P1.1,
+ *  solo diagnóstico: no cambia cómo suena nada). */
+export type NativeResolveResult = 'ok' | 'rechazado' | 'timeout-40s' | 'no-nativo' | 'sin-url'
+
+export interface NativeResolveDiag {
+  /** true si el plugin llegó a llamarse (false = no hay app nativa). */
+  llamado: boolean
+  resultado: NativeResolveResult
+  cliente?: string
+  itag?: number
+  /** Milisegundos que tardó el intento (hasta el resultado o el fallo). */
+  ms?: number
+  codigoError?: string
+  mensajeError?: string
+}
+
+let lastNativeResolveDiag: NativeResolveDiag = { llamado: false, resultado: 'no-nativo' }
+
+/** Último diagnóstico del resolver del teléfono (copia). */
+export function getLastNativeResolveDiag(): NativeResolveDiag {
+  return { ...lastNativeResolveDiag }
+}
+
+/** Limpia el diagnóstico (al iniciar un intento nuevo). */
+export function clearNativeResolveDiag(): void {
+  lastNativeResolveDiag = { llamado: false, resultado: 'no-nativo' }
+}
+
+/** Registrar el diagnóstico sin romper nunca la resolución. */
+function recordNativeDiag(diag: NativeResolveDiag): void {
+  try {
+    lastNativeResolveDiag = diag
+  } catch {
+    // Registrar no puede tumbar que suene la música.
+  }
+}
+
+/** Marca de la carrera a 40 s: distingue un cuelgue del plugin de
+ *  un rechazo o de una respuesta sin URL. */
+const NATIVE_TIMEOUT = { timeout: true } as const
+
 /** true solo dentro de la app nativa de Android (en web, false). */
 export function nativeResolverSupported(): boolean {
   return isNative() && isAndroid()
@@ -40,7 +81,11 @@ export function nativeResolverSupported(): boolean {
  * caso quien llama cae al extractor del VPS). Nunca lanza.
  */
 export async function resolveNativeVideo(videoId: string): Promise<NativeResolvedAudio | null> {
-  if (!nativeResolverSupported()) return null
+  if (!nativeResolverSupported()) {
+    recordNativeDiag({ llamado: false, resultado: 'no-nativo' })
+    return null
+  }
+  const started = Date.now()
   try {
     // Peor caso nativo ~38 s (presupuesto 30 s, corte a los 28 s, y
     // un cliente arrancado a los ~28 s puede correr sus 10 s de
@@ -48,11 +93,30 @@ export async function resolveNativeVideo(videoId: string): Promise<NativeResolve
     // la cola esperando ante un cuelgue inesperado.
     const result = await Promise.race([
       PulsoResolver.resolve({ videoId }),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 40000)),
+      new Promise<typeof NATIVE_TIMEOUT>((resolve) => setTimeout(() => resolve(NATIVE_TIMEOUT), 40000)),
     ])
-    if (!result || !result.url) return null
+    const ms = Date.now() - started
+    if (typeof result === 'object' && result !== null && 'timeout' in result) {
+      recordNativeDiag({ llamado: true, resultado: 'timeout-40s', ms })
+      return null
+    }
+    if (!result || !result.url) {
+      recordNativeDiag({ llamado: true, resultado: 'sin-url', ms })
+      return null
+    }
+    recordNativeDiag({ llamado: true, resultado: 'ok', cliente: result.client, itag: result.itag, ms })
     return result
-  } catch {
+  } catch (err) {
+    const ms = Date.now() - started
+    const code = (err as { code?: unknown } | null)?.code
+    const message = err instanceof Error ? err.message : String(err)
+    recordNativeDiag({
+      llamado: true,
+      resultado: 'rechazado',
+      ms,
+      codigoError: typeof code === 'string' && code ? code : undefined,
+      mensajeError: message ? message.slice(0, 120) : undefined,
+    })
     return null
   }
 }
