@@ -666,7 +666,7 @@ export default function App() {
           (el mapa es z-30): la mini-barra queda donde siempre (debajo
           del borde inferior del mapa) y la hoja expandida pinta por
           encima del mapa; MusicPlayer nunca se desmonta. */}
-      <div id="pulso-music" className={`pulso-music-dock fixed left-0 right-0 ${mapImmersive ? 'z-40' : 'z-20'} mx-auto max-w-2xl px-3`}>
+      <div id="pulso-music" className={`pulso-music-dock fixed left-0 right-0 ${mapImmersive || tab === 'entrenar' || musicExpanded ? 'z-40' : 'z-20'} mx-auto max-w-2xl px-3`}>
         {tab !== 'entrenar' && activity.gps?.active && !musicExpanded && (
           <button
             onClick={() => goTab('entrenar')}

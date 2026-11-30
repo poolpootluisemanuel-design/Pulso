@@ -48,7 +48,7 @@ import { Btn, Field, inputCls } from './ui'
 import { IconArrowDown, IconArrowUp, IconChevronDown, IconChevronUp, IconPause, IconPlay, IconSkipBack, IconSkipForward, IconX } from './icons'
 import { startAudioService, stopAudioService, updateMedia, addMediaControlListener, audioServiceSupported, playNativeUrl, pauseNative, seekNative, getNativePosition, addPlayerEventListener } from '../lib/audioService'
 import type { MediaControlAction, PlayerEventType } from '../lib/audioService'
-import { listPlaylist, resolveVideo, ytThumbnail, checkExtractorHealth, ExtractorError, type ExtractorTrack } from '../lib/youtubeExtractor'
+import { listPlaylist, resolveVideo, ytThumbnail, checkExtractorHealth, formatResolveDiagLine, ExtractorError, type ExtractorTrack } from '../lib/youtubeExtractor'
 import { openExternalUrl } from '../lib/openExternal'
 import { APP_BUILD } from '../lib/appUpdate'
 
@@ -332,6 +332,10 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
   const [ytQueue, setYtQueue] = useState<ExtractorTrack[]>(() => loadYtQueue())
   const [ytQueueIndex, setYtQueueIndex] = useState(0)
   const [ytAudioUrl, setYtAudioUrl] = useState<string | null>(null)
+  // URL de googlevideo para el <audio> web y su respaldo (P1.8):
+  // ytAudioUrl es la URL del reproductor NATIVO (proxy local si lo
+  // hay, si no la de googlevideo); el <audio> web NUNCA usa el proxy.
+  const [ytWebAudioUrl, setYtWebAudioUrl] = useState<string | null>(null)
   const [ytResolving, setYtResolving] = useState(false)
   const [ytRetry, setYtRetry] = useState(0)
   // Tiempo del <audio> para la barrita de minutos (modo extractor).
@@ -355,6 +359,66 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     resolve: 'No se pudo resolver el video.',
   }
   const [ytDiag, setYtDiag] = useState<YtDiag | null>(null)
+  // P1.1: qué hizo el resolver del teléfono en el último intento
+  // (línea visible junto a la caja de diagnóstico). null = aún no
+  // hubo intento en esta canción; se reescribe en cada intento para
+  // no mostrar nunca un diagnóstico viejo.
+  const [resolverLine, setResolverLine] = useState<string | null>(null)
+  // P1.2: qué dijo el reproductor nativo (ExoPlayer) cuando falló
+  // la reproducción en el último intento. null = aún no hubo fallo
+  // del reproductor en esta canción; se reescribe en cada intento
+  // para no mostrar nunca un diagnóstico viejo. El mensaje de
+  // ExoPlayer puede traer la URL de audio: se recorta y se quitan
+  // las URLs para no mostrarla nunca completa en la UI ni en el
+  // reporte.
+  const [playerErrorLine, setPlayerErrorLine] = useState<string | null>(null)
+  // P1.6: qué pidió el reproductor por HTTP cuando falló (código de
+  // respuesta + hash corto de la URL pedida). null = aún no hubo
+  // fallo con ese dato en esta canción (plugin viejo, o el error
+  // llegó antes de la primera petición); se reescribe en cada
+  // intento para no mostrar nunca un diagnóstico viejo. Comparar
+  // con el hash de la línea «Resolver:»: si difieren, la URL se
+  // alteró al cruzar el puente; si coinciden y el código es 403,
+  // googlevideo rechaza la URL que pide el teléfono.
+  const [playerHttpLine, setPlayerHttpLine] = useState<string | null>(null)
+  // P1.3: resultado de probar la misma URL en el <audio> web cuando
+  // ExoPlayer falló. null = aún no se probó en esta canción; se
+  // reescribe en cada intento. Solo lleva el resultado y el código
+  // de error numérico, nunca la URL (lleva tokens).
+  const [webAudioLine, setWebAudioLine] = useState<string | null>(null)
+  // ¿Suena la canción actual por el <audio> web (respaldo P1.3)?
+  // Mientras esté activo, el efecto de reproducción no debe volver
+  // a llamar a ExoPlayer con la misma URL ni pausar el <audio>, y el
+  // vigilante de atasco no debe pedir la posición nativa (que no
+  // avanza porque ExoPlayer no suena).
+  const webFallbackRef = useRef(false)
+  // ¿Ya se probó el respaldo web para la canción actual? 'pending'
+  // mientras la prueba de 10 s está en curso (un segundo error
+  // nativo en ese rato no debe disparar el fallo antes de que la
+  // prueba decida); 'failed' si la prueba falló; 'done' si cargó.
+  const webFallbackProbeRef = useRef<'idle' | 'pending' | 'failed' | 'done'>('idle')
+  // P1.3 (reintento 1): el probe en curso, para poder cancelarlo de
+  // verdad cuando cambia la canción o se reintenta. Sin esto, un
+  // probe viejo seguía vivo tras poner el estado en 'idle' y su
+  // finish() atribuía el fallo (o el éxito) a la canción nueva.
+  // `gen` es la generación del probe: cada cancel la incrementa y
+  // finish() solo actúa si sigue siendo la vigente.
+  const webFallbackProbeLiveRef = useRef<{ probe: HTMLAudioElement; timer: number; onLoad: () => void; onError: () => void } | null>(null)
+  const webFallbackGenRef = useRef(0)
+  function shortPlayerError(message: string | undefined): string | null {
+    if (!message) return null
+    const noUrls = message.replace(/https?:\/\/\S+/g, '(url)').replace(/\s+/g, ' ').trim()
+    if (!noUrls) return null
+    return `Reproductor: ${noUrls.slice(0, 200)}`
+  }
+  // P1.6: línea con la última petición HTTP del reproductor (código
+  // + hash corto de la URL pedida). null = sin dato (no aparece la
+  // línea). httpCode -1 = la petición ni salió (sin conexión).
+  function formatPlayerHttpLine(httpCode: number | undefined, urlHash: string | undefined): string | null {
+    if (httpCode === undefined && !urlHash) return null
+    const code = httpCode === -1 ? 'sin conexión' : httpCode !== undefined ? String(httpCode) : 'sin datos'
+    return `HTTP jugador: ${code}${urlHash ? ` · url ${urlHash}` : ''}`
+  }
   // ¿Responde el servidor? null = revisando aún.
   const [diagServerOk, setDiagServerOk] = useState<boolean | null>(null)
   const [diagRetrying, setDiagRetrying] = useState(false)
@@ -531,6 +595,11 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     if (!useNativePlayer || !anyPlaying) return
     const id = window.setInterval(() => {
       void getNativePosition().then((p) => {
+        // P1.3: en respaldo web la posición nativa no avanza (ExoPlayer
+        // no suena); la barrita y la evidencia de audio las da el
+        // <audio> (onTimeUpdate/onPlay). Sin este freno, el vigilante
+        // vería 3 s sin avance y mataría el respaldo con un fallo.
+        if (webFallbackRef.current) return
         if (!p) return
         const pos = p.positionMs / 1000
         setYtTime({ current: pos, duration: p.durationMs > 0 ? p.durationMs / 1000 : 0 })
@@ -561,6 +630,8 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
   useEffect(() => {
     ytStallHandlerRef.current = () => {
       if (!playingRef.current) return
+      // P1.2: el atasco también es fallo del reproductor.
+      setPlayerErrorLine('Reproductor: atascado (sin avance)')
       handleYtFailure(new ExtractorError('resolve', 'El audio se detuvo.', undefined, 'sin avance'))
     }
   })
@@ -578,6 +649,14 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     ytLastPosRef.current = 0
     ytStallPollsRef.current = 0
     setYtDiag(null)
+    setResolverLine(null)
+    setPlayerErrorLine(null)
+    setPlayerHttpLine(null)
+    // P1.3: el respaldo web es por canción; la nueva parte de cero
+    // (cancela el probe en curso: un finish() tardío no debe tocar
+    // la canción nueva).
+    setWebAudioLine(null)
+    cancelWebAudioProbe()
     setDiagAllFailed(false)
     setShowReport(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -591,29 +670,46 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     }
   }, [anyPlaying])
 
-  // Limpiar los reintentos automáticos al desmontar.
+  // Limpiar los reintentos automáticos y el probe web al desmontar.
   useEffect(() => () => {
     ytAutoRetryTimersRef.current.forEach((t) => window.clearTimeout(t))
+    cancelWebAudioProbe()
   }, [])
 
   // El reproductor nativo avisa cuando termina la canción o falla:
   // avanzar la cola igual que el onEnded del <audio>, o avisar si
   // el extractor falló. El handler vive en un ref para no
   // re-suscribirse con valores desfasados.
-  const playerEventRef = useRef<(ev: { type: PlayerEventType; message?: string }) => void>(() => undefined)
+  const playerEventRef = useRef<(ev: { type: PlayerEventType; message?: string; httpCode?: number; urlHash?: string }) => void>(() => undefined)
   useEffect(() => {
-    playerEventRef.current = (ev: { type: PlayerEventType; message?: string }) => {
+    playerEventRef.current = (ev: { type: PlayerEventType; message?: string; httpCode?: number; urlHash?: string }) => {
       if (ev.type === 'ended') {
         if (sourceRef.current === 'youtube' && ytQueue.length > 1) {
           setYtQueueIndex((i) => (i + 1) % ytQueue.length)
           setYtAudioUrl(null)
+          setYtWebAudioUrl(null)
           ytResolvedForRef.current = null
         } else if (sourceRef.current === 'local' && localTracks.length > 1) {
           playLocal((localIndex + 1) % localTracks.length)
         }
       } else if (ev.type === 'error') {
         if (sourceRef.current === 'youtube') {
-          handleYtFailure(new ExtractorError('resolve', 'El reproductor no pudo sonar este audio.', undefined, 'reproductor'))
+          // P1.2: guardar el mensaje real de ExoPlayer para el
+          // diagnóstico (sin inventar el texto del error).
+          setPlayerErrorLine(shortPlayerError(ev.message) ?? 'Reproductor: error sin mensaje')
+          // P1.6: qué pidió el reproductor por HTTP (código + hash
+          // de URL) para comparar con el hash de la línea Resolver.
+          setPlayerHttpLine(formatPlayerHttpLine(ev.httpCode, ev.urlHash))
+          // P1.3: antes de dar el error, probar la misma URL en el
+          // <audio> web. Si el respaldo ya suena, un error nativo
+          // repetido no debe matarlo; si la prueba está en curso,
+          // ella decide; si ya falló, sigue el flujo de antes.
+          if (webFallbackRef.current || webFallbackProbeRef.current === 'pending') return
+          if (webFallbackProbeRef.current === 'failed') {
+            handleYtFailure(new ExtractorError('resolve', 'El reproductor no pudo sonar este audio.', undefined, 'reproductor'))
+            return
+          }
+          tryWebAudioFallback()
         } else {
           setLocalPlaying(false)
         }
@@ -687,10 +783,121 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     }
   }
 
+  // P1.3 (reintento 1): cancelar el probe web en curso (si lo hay)
+  // y dejar el respaldo en cero. La generación sube para que un
+  // finish() tardío del probe viejo no haga nada: ni handleYtFailure
+  // atribuido a otra canción, ni audio.play() sobre el <audio>
+  // principal (que ya puede llevar otra canción o la música local),
+  // ni tocar webFallbackRef/webAudioLine. Se llama en todos los
+  // resets (cambio de canción, retryExtractorAuto, resolve,
+  // playYtTrack vía el cambio de canción, salida de YouTube) y al
+  // desmontar.
+  function cancelWebAudioProbe() {
+    webFallbackGenRef.current += 1
+    const live = webFallbackProbeLiveRef.current
+    webFallbackProbeLiveRef.current = null
+    if (live) {
+      window.clearTimeout(live.timer)
+      live.probe.removeEventListener('canplay', live.onLoad)
+      live.probe.removeEventListener('loadedmetadata', live.onLoad)
+      live.probe.removeEventListener('error', live.onError)
+      try { live.probe.src = ''; live.probe.load() } catch { /* noop */ }
+    }
+    webFallbackRef.current = false
+    webFallbackProbeRef.current = 'idle'
+  }
+
+  // P1.3: respaldo de audio web cuando ExoPlayer falla. Se prueba la
+  // MISMA URL de googlevideo ya resuelta (P1.8: el <audio> web no usa
+  // el proxy) en un <audio> temporal en memoria (sin
+  // tocar el principal): 'canplay'/'loadedmetadata' = carga, 'error'
+  // = falla (con el código numérico de MediaError), 10 s sin nada =
+  // falla (código 0: sin error de medios). Si carga, suena el
+  // <audio> principal y NO se llama handleYtFailure; si falla (o el
+  // principal no arranca), sigue el flujo actual tal cual. La URL
+  // nunca se muestra: el diagnóstico lleva solo el resultado y el
+  // código. Solo corre en el camino de fallo (lo llama el evento
+  // 'error' del reproductor nativo); si ExoPlayer suena, nada de
+  // esto se ejecuta. El probe queda guardado con su generación:
+  // si se cancela (cambio de canción, reintento, salida de
+  // YouTube, desmontaje), su finish() ya no hace nada.
+  function tryWebAudioFallback() {
+    const url = ytWebAudioUrl
+    const audio = audioRef.current
+    // Por si quedaba un probe viejo, cancelarlo antes de empezar.
+    cancelWebAudioProbe()
+    webFallbackProbeRef.current = 'pending'
+    if (!url || !audio) {
+      webFallbackProbeRef.current = 'failed'
+      setWebAudioLine('Audio web: falla (código 0)')
+      handleYtFailure(new ExtractorError('resolve', 'El reproductor no pudo sonar este audio.', undefined, 'reproductor'))
+      return
+    }
+    const gen = webFallbackGenRef.current
+    const probe = new Audio()
+    probe.preload = 'auto'
+    let done = false
+    let timer = 0
+    const finish = (ok: boolean, code: number) => {
+      if (done) return
+      done = true
+      probe.removeEventListener('canplay', onLoad)
+      probe.removeEventListener('loadedmetadata', onLoad)
+      probe.removeEventListener('error', onError)
+      window.clearTimeout(timer)
+      try { probe.src = ''; probe.load() } catch { /* noop */ }
+      // Probe cancelado o superado por otro intento: no hacer nada.
+      // Ni fallo atribuido a otra canción, ni audio.play() sobre el
+      // <audio> principal, ni tocar webFallbackRef/webAudioLine.
+      if (gen !== webFallbackGenRef.current) return
+      webFallbackProbeLiveRef.current = null
+      if (ok) {
+        // La prueba cargó: el probe ya decidió ('done'). Si el
+        // usuario pausó mientras esperaba, no arrancar el respaldo:
+        // la línea queda como está y no hay fallo. Al darle play
+        // de nuevo, ExoPlayer lo reintenta.
+        webFallbackProbeRef.current = 'done'
+        if (!playingRef.current) return
+        // El <audio> web sí puede con la URL: respaldo en primer
+        // plano. onPlay del <audio> principal pone ytAudible.
+        setWebAudioLine('Audio web: carga')
+        webFallbackRef.current = true
+        void audio.play().catch(() => {
+          // El elemento principal no arrancó: el respaldo falló.
+          // Si entre tanto cambió la canción, no atribuir el
+          // fallo a la nueva.
+          if (gen !== webFallbackGenRef.current) return
+          webFallbackRef.current = false
+          webFallbackProbeRef.current = 'failed'
+          // Un rechazo de play() no fija audio.error, así que un
+          // código 0 aquí sería engañoso: se reporta el rechazo.
+          setWebAudioLine('Audio web: falla (play rechazado)')
+          handleYtFailure(new ExtractorError('resolve', 'El reproductor no pudo sonar este audio.', undefined, 'reproductor'))
+        })
+        return
+      }
+      webFallbackProbeRef.current = 'failed'
+      setWebAudioLine(`Audio web: falla (código ${code})`)
+      handleYtFailure(new ExtractorError('resolve', 'El reproductor no pudo sonar este audio.', undefined, 'reproductor'))
+    }
+    const onLoad = () => finish(true, 0)
+    const onError = () => finish(false, probe.error?.code ?? 0)
+    probe.addEventListener('canplay', onLoad)
+    probe.addEventListener('loadedmetadata', onLoad)
+    probe.addEventListener('error', onError)
+    timer = window.setTimeout(() => finish(false, probe.error?.code ?? 0), 10000)
+    webFallbackProbeLiveRef.current = { probe, timer, onLoad, onError }
+    probe.src = url
+  }
+
   // Reintento automático (sin resetear el contador ni los fallidos:
   // eso es solo del reintento manual).
   function retryExtractorAuto() {
     clearAutoRetryTimers()
+    // P1.3: el intento nuevo parte sin respaldo web (cancela el
+    // probe en curso si lo había).
+    cancelWebAudioProbe()
+    setWebAudioLine(null)
     setYtDiag(null)
     setShowReport(false)
     setYtStalled(false)
@@ -698,6 +905,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     setYtAudible(false)
     ytAudibleRef.current = false
     setYtAudioUrl(null)
+    setYtWebAudioUrl(null)
     ytResolvedForRef.current = null
     setYtRetry((n) => n + 1)
   }
@@ -724,6 +932,10 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
       `Error: ${cause}`,
       `Hora: ${dateStr}.`,
       `App: build ${APP_BUILD}.`,
+      ...(resolverLine ? [`Resolver: ${resolverLine}`] : []),
+      ...(playerErrorLine ? [playerErrorLine] : []),
+      ...(playerHttpLine ? [playerHttpLine] : []),
+      ...(webAudioLine ? [webAudioLine] : []),
     ].join('\n')
   }
 
@@ -764,15 +976,28 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
   useEffect(() => {
     if (!ytExtractorActive) return
     const track = ytCurrent
-    if (!track) { setYtAudioUrl(null); setPlaying(false); return }
+    if (!track) { setYtAudioUrl(null); setYtWebAudioUrl(null); setPlaying(false); return }
     if (ytResolvedForRef.current === track.id && ytAudioUrl) return
     let cancelled = false
     setYtResolving(true)
+    // P1.1: el diagnóstico viejo no vale para este intento.
+    setResolverLine('Teléfono: resolviendo…')
+    // P1.2: tampoco vale el error viejo del reproductor.
+    setPlayerErrorLine(null)
+    // P1.6: tampoco vale el registro HTTP viejo del reproductor.
+    setPlayerHttpLine(null)
+    // P1.3: tampoco vale el resultado viejo del respaldo web.
+    setWebAudioLine(null)
+    cancelWebAudioProbe()
     resolveVideo(track.id)
       .then((r) => {
         if (cancelled) return
         ytResolvedForRef.current = track.id
-        setYtAudioUrl(r.url)
+        // P1.8: el reproductor nativo usa el proxy local si lo hay
+        // (si no, la URL de googlevideo); el <audio> web siempre
+        // usa la URL de googlevideo.
+        setYtAudioUrl(r.proxyUrl ?? r.url)
+        setYtWebAudioUrl(r.url)
         if (r.title && r.title !== track.title) {
           setYtQueue((q) => q.map((t) => (t.id === track.id ? { ...t, title: r.title, durationSec: r.durationSec ?? t.durationSec } : t)))
         }
@@ -781,6 +1006,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
         ytAutoRetryCountRef.current = 0
         ytFailedIdsRef.current.delete(track.id)
         setYtDiag(null)
+        setResolverLine(formatResolveDiagLine())
         setDiagAllFailed(false)
         setYtStalled(false)
         ytStalledRef.current = false
@@ -788,6 +1014,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
       .catch((err) => {
         if (cancelled) return
         setYtResolving(false)
+        setResolverLine(formatResolveDiagLine())
         handleYtFailure(err)
       })
     return () => { cancelled = true }
@@ -892,9 +1119,21 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     setCustomErr('')
     update({ customUrl: customInput.trim(), customLabel: parsed.kind === 'playlist' ? 'Mi playlist de YouTube' : 'Mi video de YouTube' })
     setYtResolving(true)
+    // P1.1: el diagnóstico viejo no vale para este intento.
+    if (parsed.kind === 'video') setResolverLine('Teléfono: resolviendo…')
+    // P1.2: tampoco vale el error viejo del reproductor.
+    if (parsed.kind === 'video') setPlayerErrorLine(null)
+    // P1.6: tampoco vale el registro HTTP viejo del reproductor.
+    if (parsed.kind === 'video') setPlayerHttpLine(null)
+    // P1.3: tampoco vale el resultado viejo del respaldo web.
+    if (parsed.kind === 'video') {
+      setWebAudioLine(null)
+      cancelWebAudioProbe()
+    }
     try {
       if (parsed.kind === 'video') {
         const r = await resolveVideo(parsed.id)
+        setResolverLine(formatResolveDiagLine())
         addYtTrack({ id: parsed.id, title: r.title, durationSec: r.durationSec, thumbnail: ytThumbnail(parsed.id) })
       } else {
         const tracks = await listPlaylist(parsed.id)
@@ -914,6 +1153,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
         setPlaying(true)
       }
     } catch (err) {
+      if (parsed.kind === 'video') setResolverLine(formatResolveDiagLine())
       handleYtFailure(err, false)
     } finally {
       setYtResolving(false)
@@ -979,6 +1219,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     if (index !== ytQueueIndex) {
       setYtQueueIndex(index)
       setYtAudioUrl(null)
+      setYtWebAudioUrl(null)
       ytResolvedForRef.current = null
     }
     setPlaying(true)
@@ -1006,6 +1247,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     // Si cambió la canción que sonaba, hay que resolver de nuevo.
     if (next[newIndex]?.id !== currentId) {
       setYtAudioUrl(null)
+      setYtWebAudioUrl(null)
       ytResolvedForRef.current = null
     }
   }
@@ -1047,6 +1289,15 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
       || (ytExtractorActive && ytCurrent?.durationSec ? ytCurrent.durationSec : 0)
     if (!total) return
     const t = Math.min(1, Math.max(0, frac)) * total
+    // P1.3: en respaldo web la posición la lleva el <audio>, no
+    // ExoPlayer: adelantar ahí.
+    if (webFallbackRef.current) {
+      const audio = audioRef.current
+      if (!audio) return
+      audio.currentTime = t
+      setYtTime((prev) => ({ ...prev, current: t }))
+      return
+    }
     if (useNativePlayer) {
       void seekNative(Math.round(t * 1000))
       setYtTime((prev) => ({ ...prev, current: t }))
@@ -1080,14 +1331,28 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
   useEffect(() => {
     const audio = audioRef.current
     const shouldPlayLocal = source === 'local' && localPlaying && currentLocal
-    const shouldPlayYt = ytExtractorActive && playing && ytAudioUrl
+    const shouldPlayYt = ytExtractorActive && playing && ytWebAudioUrl
     if (useNativePlayer) {
+      // P1.3: respaldo web activo — no volver a ExoPlayer con la
+      // misma URL ni pausar el <audio>; solo seguir la intención de
+      // sonar (pausa/reanudar del usuario sí se respeta).
+      if (ytExtractorActive && webFallbackRef.current && ytCurrent && ytWebAudioUrl) {
+        if (playing) {
+          if (audio && audio.paused && audio.readyState >= 2) void audio.play().catch(() => undefined)
+        } else {
+          audio?.pause()
+        }
+        return
+      }
       const localNativeUrl = currentLocal?.nativeUri
       if (source === 'local' && localPlaying && currentLocal && localNativeUrl) {
         audio?.pause()
         void playNativeUrl(localNativeUrl, cleanTrackName(currentLocal.name), 'PULSO · Música local')
       } else if (ytExtractorActive && playing && ytAudioUrl && ytCurrent) {
         audio?.pause()
+        // P1.8: ytAudioUrl es el proxy local si lo hay (si no, la
+        // URL de googlevideo): ExoPlayer baja el audio por la
+        // conexión del resolver.
         void playNativeUrl(ytAudioUrl, ytCurrent.title, 'PULSO')
       } else if (shouldPlayLocal && audio) {
         // Sin URI nativa (blob: de archivo elegido): <audio> web.
@@ -1106,7 +1371,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     } else {
       audio.pause()
     }
-  }, [localPlaying, localIndex, source, currentLocal, playing, ytAudioUrl, ytExtractorActive])
+  }, [localPlaying, localIndex, source, currentLocal, playing, ytAudioUrl, ytWebAudioUrl, ytExtractorActive])
 
   // Solo una fuente suena a la vez: al cambiar de fuente se pausa la
   // otra DE INMEDIATO (además del efecto del <audio> y del de YouTube),
@@ -1121,6 +1386,9 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
       // Al salir de YouTube el diagnóstico ya no aplica.
       clearAutoRetryTimers()
       setYtDiag(null)
+      // P1.3: tampoco aplica el respaldo web.
+      setWebAudioLine(null)
+      cancelWebAudioProbe()
       setDiagAllFailed(false)
       setShowReport(false)
     }
@@ -1397,6 +1665,30 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
                   )}
                 </div>
               )}
+              {/* P1.1: qué hizo el resolver del teléfono en el último
+                  intento (y si cayó al VPS, qué devolvió). Se ve
+                  también cuando sonó bien: ahí no hay caja de error
+                  y esta es la única huella del plugin. */}
+              {resolverLine && (
+                <p className="rounded-xl bg-slate-100 p-2 text-xs text-slate-600">{resolverLine}</p>
+              )}
+              {/* P1.2: qué dijo el reproductor nativo (ExoPlayer)
+                  cuando falló la reproducción en el último intento. */}
+              {playerErrorLine && (
+                <p className="rounded-xl bg-slate-100 p-2 text-xs text-slate-600">{playerErrorLine}</p>
+              )}
+              {/* P1.6: qué pidió el reproductor por HTTP cuando falló
+                  (código + hash corto de la URL pedida). Solo
+                  aparece si el plugin nuevo reportó el dato. */}
+              {playerHttpLine && (
+                <p className="rounded-xl bg-slate-100 p-2 text-xs text-slate-600">{playerHttpLine}</p>
+              )}
+              {/* P1.3: qué pasó al probar la misma URL en el <audio>
+                  web cuando ExoPlayer falló (respaldo en primer
+                  plano). Solo el resultado, nunca la URL. */}
+              {webAudioLine && (
+                <p className="rounded-xl bg-slate-100 p-2 text-xs text-slate-600">{webAudioLine}</p>
+              )}
               {diagAllFailed && (
                 <div className="space-y-2 rounded-xl bg-amber-50 p-3">
                   <p className="text-sm font-bold text-amber-900">YouTube no responde ahorita.</p>
@@ -1512,12 +1804,14 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
         className={expanded && source === 'local' && currentLocal && (!useNativePlayer || !currentLocal.nativeUri) ? 'mt-3 w-full' : 'hidden'}
         controls
         preload="metadata"
-        src={source === 'local' ? currentLocal?.url : ytExtractorActive ? ytAudioUrl ?? undefined : undefined}
+        src={source === 'local' ? currentLocal?.url : ytExtractorActive ? ytWebAudioUrl ?? undefined : undefined}
         onCanPlay={() => {
           // En nativo el <audio> NO suena (el motor es ExoPlayer):
           // sin este freno, al cargar el src el elemento arrancaría
-          // solo y sonaría junto al nativo.
-          if (nativeAudioRef.current) return
+          // solo y sonaría junto al nativo. P1.3: con el respaldo
+          // web activo el <audio> SÍ es el motor, así que el freno
+          // no aplica y puede arrancar solo como en web.
+          if (nativeAudioRef.current && !webFallbackRef.current) return
           const audio = audioRef.current
           if (!audio || !audio.paused) return
           if (sourceRef.current === 'local' && localPlayingRef.current) void audio.play().catch(() => undefined)
@@ -1570,6 +1864,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
           if (ytExtractorActive && ytQueue.length > 1) {
             setYtQueueIndex((i) => (i + 1) % ytQueue.length)
             setYtAudioUrl(null)
+            setYtWebAudioUrl(null)
             ytResolvedForRef.current = null
             return
           }

@@ -30,7 +30,8 @@
 //   antes de super.onCreate; `cap sync` NO lo registra solo, igual
 //   que DeviceMusicPlugin y StepCounterPlugin.
 // - Sin dependencias más allá de Android + Capacitor + androidx.media
-//   (sesión) + androidx.media3 (ExoPlayer).
+//   (sesión) + androidx.media3 (ExoPlayer) + okhttp (P1.5: ExoPlayer
+//   descarga por OkHttp, misma pila que el resolver).
 package com.pulso.app;
 
 import android.content.Context;
@@ -45,12 +46,28 @@ import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.datasource.DataSource;
+import androidx.media3.datasource.DefaultDataSource;
+import androidx.media3.datasource.HttpDataSource;
+import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.IOException;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import okhttp3.Dns;
+import okhttp3.OkHttpClient;
+import okhttp3.Response;
 
 @CapacitorPlugin(name = "PulsoAudio")
 public class PulsoAudioPlugin extends Plugin {
@@ -64,6 +81,82 @@ public class PulsoAudioPlugin extends Plugin {
     // Reproductor nativo (una sola instancia para toda la app).
     private static ExoPlayer player;
     private static String currentUrl;
+
+    // P1.6 (solo diagnóstico): primeros 8 hex del SHA-256 de una
+    // URL: comparan URLs sin guardarlas ni mostrarlas nunca.
+    private static String shortHash(String value) {
+        if (value == null || value.isEmpty()) return "";
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder();
+            for (int i = 0; i < 4; i++) hex.append(String.format("%02x", digest[i] & 0xFF));
+            return hex.toString();
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    // P1.6 (solo diagnóstico): última petición HTTP del reproductor.
+    // Solo código de respuesta + hash corto de la URL pedida: sin
+    // cuerpos ni URLs completas. Se compara con el urlHash del
+    // resolver: si difieren, la URL se alteró al cruzar el puente
+    // Capacitor; si coinciden y el código es 403, googlevideo
+    // rechaza la URL que pide el teléfono. code -1 = la petición
+    // ni salió (sin conexión / timeout).
+    private static final class LastPlayerHttp {
+        final int code;
+        final String urlHash;
+
+        LastPlayerHttp(int code, String urlHash) {
+            this.code = code;
+            this.urlHash = urlHash;
+        }
+    }
+
+    private static final AtomicReference<LastPlayerHttp> LAST_PLAYER_HTTP = new AtomicReference<>();
+
+    // P1.7: DNS solo-IPv4 para el reproductor. La URL de googlevideo
+    // está ligada a la IP que vio YouTube en la petición Innertube
+    // del resolver (en la práctica IPv4); el reproductor salía por
+    // la otra familia (IPv6) y googlevideo respondía 403 a la misma
+    // URL que al resolver le daba 206. Se filtra la lista del DNS
+    // del sistema a Inet4Address; si no queda ninguna, se devuelve
+    // la lista original (fallback al comportamiento por defecto en
+    // vez de fallar la resolución).
+    private static final Dns IPV4_ONLY_DNS = hostname -> {
+        List<InetAddress> all = Dns.SYSTEM.lookup(hostname);
+        List<InetAddress> v4 = new ArrayList<>();
+        for (InetAddress address : all) {
+            if (address instanceof Inet4Address) v4.add(address);
+        }
+        return v4.isEmpty() ? all : v4;
+    };
+
+    // P1.5: cliente OkHttp para que ExoPlayer descargue el audio con la
+    // misma pila de red que el resolver (P1.4 verificó 206 por OkHttp
+    // mientras ExoPlayer con su pila por defecto daba "Source error").
+    // SIN callTimeout: un stream largo no puede tener límite de llamada
+    // total, lo cortaría a los N segundos; solo connect/read (10 s).
+    // P1.6: interceptor solo-diagnóstico que registra la última
+    // petición (código + hash de URL). Nunca tira ni guarda cuerpos.
+    private static final OkHttpClient PLAYER_HTTP = new OkHttpClient.Builder()
+            .dns(IPV4_ONLY_DNS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .addInterceptor(chain -> {
+                okhttp3.Request request = chain.request();
+                String hash = shortHash(request.url().toString());
+                try {
+                    Response response = chain.proceed(request);
+                    LAST_PLAYER_HTTP.set(new LastPlayerHttp(response.code(), hash));
+                    return response;
+                } catch (IOException e) {
+                    LAST_PLAYER_HTTP.set(new LastPlayerHttp(-1, hash));
+                    throw e;
+                }
+            })
+            .build();
 
     public static MediaSessionCompat.Token getSessionToken() {
         return mediaSession != null ? mediaSession.getSessionToken() : null;
@@ -143,10 +236,55 @@ public class PulsoAudioPlugin extends Plugin {
         updatePlaybackState(playing);
     }
 
+    // P1.6 (solo diagnóstico): mensaje de error con la CADENA de
+    // causas, no solo error.getMessage() ("Source error"). Si la
+    // causa es InvalidResponseCodeException, lleva su código HTTP
+    // ("Source error ← HTTP 403"); si es de red, el mensaje de la
+    // causa ("Source error ← Unable to resolve host"). Las URLs que
+    // aparezcan se enmascaran como "(url)" y se recorta a ~200
+    // caracteres: la URL completa nunca llega a la web.
+    private String detailedErrorMessage(PlaybackException error) {
+        StringBuilder sb = new StringBuilder();
+        String msg = error.getMessage();
+        sb.append(msg != null && !msg.isEmpty() ? msg : "error");
+        Throwable cause = error.getCause();
+        int depth = 0;
+        while (cause != null && depth < 3) {
+            if (cause instanceof HttpDataSource.InvalidResponseCodeException) {
+                HttpDataSource.InvalidResponseCodeException irce =
+                        (HttpDataSource.InvalidResponseCodeException) cause;
+                sb.append(" ← HTTP ").append(irce.responseCode);
+                break;
+            }
+            String cm = cause.getMessage();
+            if (cm != null && !cm.isEmpty() && !sb.toString().contains(cm)) {
+                sb.append(" ← ").append(cm);
+            }
+            cause = cause.getCause();
+            depth++;
+        }
+        String out = sb.toString().replaceAll("https?://\\S+", "(url)");
+        if (out.length() > 200) out = out.substring(0, 200);
+        return out;
+    }
+
     private void ensurePlayer() {
         if (player != null) return;
         Context ctx = getContext();
-        ExoPlayer p = new ExoPlayer.Builder(ctx).build();
+        // P1.5: ExoPlayer descarga por OkHttp (misma pila que el
+        // resolver) en vez de su HttpDataSource por defecto.
+        // DefaultDataSource delega http/https a OkHttp y deja las
+        // URLs locales (content://, file://) con sus fuentes de
+        // siempre: las canciones locales no pasan por OkHttp.
+        // Mismo User-Agent que la verificación del resolver (P1.4):
+        // sin esto OkHttp mandaría "okhttp/4.12.0" y la URL que el
+        // resolver verificó con "Mozilla/5.0" podría responder distinto.
+        DataSource.Factory dataSourceFactory = new DefaultDataSource.Factory(
+                ctx, new OkHttpDataSource.Factory(PLAYER_HTTP)
+                        .setUserAgent("Mozilla/5.0"));
+        ExoPlayer p = new ExoPlayer.Builder(ctx)
+                .setMediaSourceFactory(new DefaultMediaSourceFactory(dataSourceFactory))
+                .build();
         // Pantalla apagada: sin wake mode el reproductor no mantiene
         // despiertos CPU ni WiFi y el stream remoto se corta al apagar
         // la pantalla. NETWORK mantiene ambos mientras carga y suena;
@@ -171,7 +309,14 @@ public class PulsoAudioPlugin extends Plugin {
             public void onPlayerError(PlaybackException error) {
                 JSObject data = new JSObject();
                 data.put("type", "error");
-                data.put("message", error.getMessage() != null ? error.getMessage() : "error");
+                data.put("message", detailedErrorMessage(error));
+                // P1.6: qué pidió el reproductor por HTTP (código +
+                // hash de URL) para comparar con el hash resuelto.
+                LastPlayerHttp last = LAST_PLAYER_HTTP.get();
+                if (last != null) {
+                    data.put("httpCode", last.code);
+                    data.put("urlHash", last.urlHash);
+                }
                 notifyListeners("playerEvent", data);
             }
             @Override
@@ -281,6 +426,10 @@ public class PulsoAudioPlugin extends Plugin {
                 return;
             }
             currentUrl = url;
+            // P1.6: el registro HTTP viejo es de otra canción; sin
+            // esto, un error antes de la primera petición mostraría
+            // un código y un hash desfasados.
+            LAST_PLAYER_HTTP.set(null);
             player.setMediaItem(MediaItem.fromUri(Uri.parse(url)));
             player.prepare();
             player.play();
@@ -318,6 +467,19 @@ public class PulsoAudioPlugin extends Plugin {
         } catch (Exception e) {
             call.reject("No se pudo adelantar: " + e.getMessage());
         }
+    }
+
+    /** P1.6 (solo diagnóstico): última petición HTTP del reproductor
+        (código + hash corto de la URL pedida). requested=false si el
+        reproductor aún no pidió nada por HTTP en esta canción. */
+    @PluginMethod
+    public void getLastPlayerHttp(PluginCall call) {
+        JSObject result = new JSObject();
+        LastPlayerHttp last = LAST_PLAYER_HTTP.get();
+        result.put("requested", last != null);
+        result.put("code", last != null ? last.code : -1);
+        result.put("urlHash", last != null ? last.urlHash : "");
+        call.resolve(result);
     }
 
     /** Posición actual y duración (para la barrita de minutos). */

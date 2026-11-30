@@ -29,7 +29,9 @@ interface PulsoAudioPlugin {
   pausePlayer(): Promise<void>
   seekTo(options: { positionMs: number }): Promise<void>
   getPosition(): Promise<{ positionMs: number; durationMs: number; playing: boolean }>
-  addListener(eventName: string, listenerFunc: (data: { action?: string; type?: string; message?: string }) => void): Promise<PluginListenerHandle>
+  // P1.6 (solo diagnóstico): última petición HTTP del reproductor.
+  getLastPlayerHttp(): Promise<{ requested: boolean; code: number; urlHash: string }>
+  addListener(eventName: string, listenerFunc: (data: { action?: string; type?: string; message?: string; httpCode?: number; urlHash?: string }) => void): Promise<PluginListenerHandle>
 }
 
 const PulsoAudio = registerPlugin<PulsoAudioPlugin>('PulsoAudio')
@@ -126,11 +128,15 @@ export async function getNativePosition(): Promise<{ positionMs: number; duratio
 
 export type PlayerEventType = 'ended' | 'error'
 
-/** El reproductor nativo avisa cuando termina la canción o falla. */
-export function addPlayerEventListener(cb: (ev: { type: PlayerEventType; message?: string }) => void): Promise<PluginListenerHandle | null> {
+/** El reproductor nativo avisa cuando termina la canción o falla.
+ *  En 'error', httpCode/urlHash (P1.6) son la última petición HTTP
+ *  del reproductor: código de respuesta + hash corto de la URL
+ *  pedida. Ausentes si el reproductor no llegó a pedir por HTTP
+ *  (plugin viejo o error antes de la petición). */
+export function addPlayerEventListener(cb: (ev: { type: PlayerEventType; message?: string; httpCode?: number; urlHash?: string }) => void): Promise<PluginListenerHandle | null> {
   if (!audioServiceSupported()) return Promise.resolve(null)
   return PulsoAudio.addListener('playerEvent', (data) => {
     const t = (data as { type?: string }).type
-    if (t === 'ended' || t === 'error') cb({ type: t, message: (data as { message?: string }).message })
+    if (t === 'ended' || t === 'error') cb({ type: t, message: (data as { message?: string }).message, httpCode: (data as { httpCode?: number }).httpCode, urlHash: (data as { urlHash?: string }).urlHash })
   }).catch(() => null)
 }
