@@ -244,7 +244,7 @@ public class PulsoResolverPlugin extends Plugin {
                 .post(RequestBody.create(body.toString(), JSON_MEDIA))
                 .build();
         try (Response resp = HTTP.newCall(request).execute()) {
-            if (!resp.isSuccessful) throw new IOException("HTTP " + resp.code());
+            if (!resp.isSuccessful()) throw new IOException("HTTP " + resp.code());
             String text = resp.body() != null ? resp.body().string() : "";
             return new JSONObject(text);
         }
