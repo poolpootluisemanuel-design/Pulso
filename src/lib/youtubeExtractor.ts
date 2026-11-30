@@ -27,6 +27,11 @@ export interface ResolvedAudio {
   author?: string
   durationSec?: number
   thumbnail?: string
+  /** URL del proxy local (P1.8) para el reproductor nativo, si el
+   *  resolver del teléfono la devolvió. Ausente en el camino VPS
+   *  (ahí no hay proxy) o si el proxy no se pudo levantar: entonces
+   *  el reproductor usa `url` como antes. */
+  proxyUrl?: string
 }
 
 /** Por qué falló una llamada al extractor (para el diagnóstico). */
@@ -114,7 +119,10 @@ export function formatResolveDiagLine(): string {
       // de googlevideo va ligada a esa IP); solo la familia, nunca
       // el valor de la IP.
       const ip = n.ipFamily ? ` · ip ${n.ipFamily}` : ''
-      phone = `Teléfono: ${n.cliente ?? 'ok'}${secs}${itag}${check}${hash}${ip}`
+      // P1.8: el audio pasa por el proxy local (la conexión del
+      // resolver) en vez de directo a googlevideo.
+      const proxy = n.proxy ? ' · proxy local' : ''
+      phone = `Teléfono: ${n.cliente ?? 'ok'}${secs}${itag}${check}${hash}${ip}${proxy}`
       break
     }
     case 'rechazado': {
@@ -199,6 +207,10 @@ export async function resolveVideo(id: string): Promise<ResolvedAudio> {
       recordPathDiag({ via: 'nativo' })
       return {
         url: native.url,
+        // P1.8: el proxy local es para ExoPlayer; la URL de
+        // googlevideo queda en `url` para el <audio> web y el
+        // diagnóstico.
+        proxyUrl: native.proxyUrl,
         title: native.title || 'Video de YouTube',
         author: native.author,
         // durationSec 0 (lengthSeconds ausente o no numérico en el

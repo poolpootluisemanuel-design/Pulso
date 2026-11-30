@@ -21,6 +21,13 @@
 //   la URL que pidió el reproductor (PulsoAudioPlugin): si difieren,
 //   la URL se alteró al cruzar el puente Capacitor.
 //
+// - P1.8: el resultado lleva además proxyUrl (URL local
+//   http://127.0.0.1:<puerto>/audio/<token> del proxy
+//   PulsoAudioProxy) para que ExoPlayer baje el audio por la
+//   conexión del resolver en vez de pedirlo directo a googlevideo
+//   (donde recibe 403 aunque la URL verifique 206). Opcional: si
+//   el proxy no se pudo levantar, no hay proxyUrl y todo sigue
+//   como en P1.7 (URL directa + verificación + hash + ipFamily).
 // - Escalera de clientes (orden fijado por P0, NO el de la spec):
 //   iOS -> ANDROID -> WEB -> VISIONOS. Se devuelve el primer cliente
 //   con playability OK y URL directa de audio. Un cliente OK pero solo
@@ -150,7 +157,7 @@ public class PulsoResolverPlugin extends Plugin {
 
     /** Resuelve un video a su URL directa de audio.
         Devuelve { url, title, author, durationSec, thumbnail, client,
-        itag, mimeType, bitrate, urlCheck, urlHash, ipFamily } o rechaza con código:
+        itag, mimeType, bitrate, urlCheck, urlHash, ipFamily, proxyUrl } o rechaza con código:
         "invalid-video-id" | "network" | "sabr-only" | "no-direct-url".
         urlCheck (P1.4) es el código HTTP de la verificación Range GET
         de la URL ("206", "403", ...) o "sin-conexion" si falló la red.
@@ -160,7 +167,12 @@ public class PulsoResolverPlugin extends Plugin {
         ipFamily (P1.7) es la familia ("v4" o "v6") de la IP del
         parámetro "ip" de la URL resuelta: la IP que vio YouTube al
         resolver. Solo la familia, nunca el valor de la IP. Ausente
-        si la URL no trae el parámetro o no se puede determinar. */
+        si la URL no trae el parámetro o no se puede determinar.
+        proxyUrl (P1.8) es la URL local del proxy
+        (http://127.0.0.1:<puerto>/audio/<token>) para que ExoPlayer
+        baje el audio por la conexión del resolver; ausente si el
+        proxy no se pudo levantar (entonces se usa la URL directa
+        como antes). El <audio> web sigue usando la URL directa. */
     @PluginMethod
     public void resolve(PluginCall call) {
         String videoId = call.getString("videoId", "");
@@ -397,6 +409,11 @@ public class PulsoResolverPlugin extends Plugin {
         result.put("urlHash", shortHash(format.optString("url", "")));
         String ipFamily = ipFamilyOfUrl(format.optString("url", ""));
         if (ipFamily != null) result.put("ipFamily", ipFamily);
+        // P1.8: URL del proxy local para ExoPlayer (opcional: si el
+        // proxy no se pudo levantar, no hay proxyUrl y la web usa la
+        // URL directa como en P1.7; nunca rompe el resolve).
+        String proxyUrl = PulsoAudioProxy.getInstance().proxyUrlFor(format.optString("url", ""));
+        if (proxyUrl != null) result.put("proxyUrl", proxyUrl);
         return result;
     }
 }

@@ -332,6 +332,10 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
   const [ytQueue, setYtQueue] = useState<ExtractorTrack[]>(() => loadYtQueue())
   const [ytQueueIndex, setYtQueueIndex] = useState(0)
   const [ytAudioUrl, setYtAudioUrl] = useState<string | null>(null)
+  // URL de googlevideo para el <audio> web y su respaldo (P1.8):
+  // ytAudioUrl es la URL del reproductor NATIVO (proxy local si lo
+  // hay, si no la de googlevideo); el <audio> web NUNCA usa el proxy.
+  const [ytWebAudioUrl, setYtWebAudioUrl] = useState<string | null>(null)
   const [ytResolving, setYtResolving] = useState(false)
   const [ytRetry, setYtRetry] = useState(0)
   // Tiempo del <audio> para la barrita de minutos (modo extractor).
@@ -683,6 +687,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
         if (sourceRef.current === 'youtube' && ytQueue.length > 1) {
           setYtQueueIndex((i) => (i + 1) % ytQueue.length)
           setYtAudioUrl(null)
+          setYtWebAudioUrl(null)
           ytResolvedForRef.current = null
         } else if (sourceRef.current === 'local' && localTracks.length > 1) {
           playLocal((localIndex + 1) % localTracks.length)
@@ -803,7 +808,8 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
   }
 
   // P1.3: respaldo de audio web cuando ExoPlayer falla. Se prueba la
-  // MISMA URL ya resuelta en un <audio> temporal en memoria (sin
+  // MISMA URL de googlevideo ya resuelta (P1.8: el <audio> web no usa
+  // el proxy) en un <audio> temporal en memoria (sin
   // tocar el principal): 'canplay'/'loadedmetadata' = carga, 'error'
   // = falla (con el código numérico de MediaError), 10 s sin nada =
   // falla (código 0: sin error de medios). Si carga, suena el
@@ -816,7 +822,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
   // si se cancela (cambio de canción, reintento, salida de
   // YouTube, desmontaje), su finish() ya no hace nada.
   function tryWebAudioFallback() {
-    const url = ytAudioUrl
+    const url = ytWebAudioUrl
     const audio = audioRef.current
     // Por si quedaba un probe viejo, cancelarlo antes de empezar.
     cancelWebAudioProbe()
@@ -899,6 +905,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     setYtAudible(false)
     ytAudibleRef.current = false
     setYtAudioUrl(null)
+    setYtWebAudioUrl(null)
     ytResolvedForRef.current = null
     setYtRetry((n) => n + 1)
   }
@@ -969,7 +976,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
   useEffect(() => {
     if (!ytExtractorActive) return
     const track = ytCurrent
-    if (!track) { setYtAudioUrl(null); setPlaying(false); return }
+    if (!track) { setYtAudioUrl(null); setYtWebAudioUrl(null); setPlaying(false); return }
     if (ytResolvedForRef.current === track.id && ytAudioUrl) return
     let cancelled = false
     setYtResolving(true)
@@ -986,7 +993,11 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
       .then((r) => {
         if (cancelled) return
         ytResolvedForRef.current = track.id
-        setYtAudioUrl(r.url)
+        // P1.8: el reproductor nativo usa el proxy local si lo hay
+        // (si no, la URL de googlevideo); el <audio> web siempre
+        // usa la URL de googlevideo.
+        setYtAudioUrl(r.proxyUrl ?? r.url)
+        setYtWebAudioUrl(r.url)
         if (r.title && r.title !== track.title) {
           setYtQueue((q) => q.map((t) => (t.id === track.id ? { ...t, title: r.title, durationSec: r.durationSec ?? t.durationSec } : t)))
         }
@@ -1208,6 +1219,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     if (index !== ytQueueIndex) {
       setYtQueueIndex(index)
       setYtAudioUrl(null)
+      setYtWebAudioUrl(null)
       ytResolvedForRef.current = null
     }
     setPlaying(true)
@@ -1235,6 +1247,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     // Si cambió la canción que sonaba, hay que resolver de nuevo.
     if (next[newIndex]?.id !== currentId) {
       setYtAudioUrl(null)
+      setYtWebAudioUrl(null)
       ytResolvedForRef.current = null
     }
   }
@@ -1318,12 +1331,12 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
   useEffect(() => {
     const audio = audioRef.current
     const shouldPlayLocal = source === 'local' && localPlaying && currentLocal
-    const shouldPlayYt = ytExtractorActive && playing && ytAudioUrl
+    const shouldPlayYt = ytExtractorActive && playing && ytWebAudioUrl
     if (useNativePlayer) {
       // P1.3: respaldo web activo — no volver a ExoPlayer con la
       // misma URL ni pausar el <audio>; solo seguir la intención de
       // sonar (pausa/reanudar del usuario sí se respeta).
-      if (ytExtractorActive && webFallbackRef.current && ytCurrent && ytAudioUrl) {
+      if (ytExtractorActive && webFallbackRef.current && ytCurrent && ytWebAudioUrl) {
         if (playing) {
           if (audio && audio.paused && audio.readyState >= 2) void audio.play().catch(() => undefined)
         } else {
@@ -1337,6 +1350,9 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
         void playNativeUrl(localNativeUrl, cleanTrackName(currentLocal.name), 'PULSO · Música local')
       } else if (ytExtractorActive && playing && ytAudioUrl && ytCurrent) {
         audio?.pause()
+        // P1.8: ytAudioUrl es el proxy local si lo hay (si no, la
+        // URL de googlevideo): ExoPlayer baja el audio por la
+        // conexión del resolver.
         void playNativeUrl(ytAudioUrl, ytCurrent.title, 'PULSO')
       } else if (shouldPlayLocal && audio) {
         // Sin URI nativa (blob: de archivo elegido): <audio> web.
@@ -1355,7 +1371,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     } else {
       audio.pause()
     }
-  }, [localPlaying, localIndex, source, currentLocal, playing, ytAudioUrl, ytExtractorActive])
+  }, [localPlaying, localIndex, source, currentLocal, playing, ytAudioUrl, ytWebAudioUrl, ytExtractorActive])
 
   // Solo una fuente suena a la vez: al cambiar de fuente se pausa la
   // otra DE INMEDIATO (además del efecto del <audio> y del de YouTube),
@@ -1788,7 +1804,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
         className={expanded && source === 'local' && currentLocal && (!useNativePlayer || !currentLocal.nativeUri) ? 'mt-3 w-full' : 'hidden'}
         controls
         preload="metadata"
-        src={source === 'local' ? currentLocal?.url : ytExtractorActive ? ytAudioUrl ?? undefined : undefined}
+        src={source === 'local' ? currentLocal?.url : ytExtractorActive ? ytWebAudioUrl ?? undefined : undefined}
         onCanPlay={() => {
           // En nativo el <audio> NO suena (el motor es ExoPlayer):
           // sin este freno, al cargar el src el elemento arrancaría
@@ -1848,6 +1864,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
           if (ytExtractorActive && ytQueue.length > 1) {
             setYtQueueIndex((i) => (i + 1) % ytQueue.length)
             setYtAudioUrl(null)
+            setYtWebAudioUrl(null)
             ytResolvedForRef.current = null
             return
           }
