@@ -360,6 +360,20 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
   // hubo intento en esta canción; se reescribe en cada intento para
   // no mostrar nunca un diagnóstico viejo.
   const [resolverLine, setResolverLine] = useState<string | null>(null)
+  // P1.2: qué dijo el reproductor nativo (ExoPlayer) cuando falló
+  // la reproducción en el último intento. null = aún no hubo fallo
+  // del reproductor en esta canción; se reescribe en cada intento
+  // para no mostrar nunca un diagnóstico viejo. El mensaje de
+  // ExoPlayer puede traer la URL de audio: se recorta y se quitan
+  // las URLs para no mostrarla nunca completa en la UI ni en el
+  // reporte.
+  const [playerErrorLine, setPlayerErrorLine] = useState<string | null>(null)
+  function shortPlayerError(message: string | undefined): string | null {
+    if (!message) return null
+    const noUrls = message.replace(/https?:\/\/\S+/g, '(url)').replace(/\s+/g, ' ').trim()
+    if (!noUrls) return null
+    return `Reproductor: ${noUrls.slice(0, 120)}`
+  }
   // ¿Responde el servidor? null = revisando aún.
   const [diagServerOk, setDiagServerOk] = useState<boolean | null>(null)
   const [diagRetrying, setDiagRetrying] = useState(false)
@@ -566,6 +580,8 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
   useEffect(() => {
     ytStallHandlerRef.current = () => {
       if (!playingRef.current) return
+      // P1.2: el atasco también es fallo del reproductor.
+      setPlayerErrorLine('Reproductor: atascado (sin avance)')
       handleYtFailure(new ExtractorError('resolve', 'El audio se detuvo.', undefined, 'sin avance'))
     }
   })
@@ -584,6 +600,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     ytStallPollsRef.current = 0
     setYtDiag(null)
     setResolverLine(null)
+    setPlayerErrorLine(null)
     setDiagAllFailed(false)
     setShowReport(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -619,6 +636,9 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
         }
       } else if (ev.type === 'error') {
         if (sourceRef.current === 'youtube') {
+          // P1.2: guardar el mensaje real de ExoPlayer para el
+          // diagnóstico (sin inventar el texto del error).
+          setPlayerErrorLine(shortPlayerError(ev.message) ?? 'Reproductor: error sin mensaje')
           handleYtFailure(new ExtractorError('resolve', 'El reproductor no pudo sonar este audio.', undefined, 'reproductor'))
         } else {
           setLocalPlaying(false)
@@ -731,6 +751,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
       `Hora: ${dateStr}.`,
       `App: build ${APP_BUILD}.`,
       ...(resolverLine ? [`Resolver: ${resolverLine}`] : []),
+      ...(playerErrorLine ? [playerErrorLine] : []),
     ].join('\n')
   }
 
@@ -777,6 +798,8 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     setYtResolving(true)
     // P1.1: el diagnóstico viejo no vale para este intento.
     setResolverLine('Teléfono: resolviendo…')
+    // P1.2: tampoco vale el error viejo del reproductor.
+    setPlayerErrorLine(null)
     resolveVideo(track.id)
       .then((r) => {
         if (cancelled) return
@@ -905,6 +928,8 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     setYtResolving(true)
     // P1.1: el diagnóstico viejo no vale para este intento.
     if (parsed.kind === 'video') setResolverLine('Teléfono: resolviendo…')
+    // P1.2: tampoco vale el error viejo del reproductor.
+    if (parsed.kind === 'video') setPlayerErrorLine(null)
     try {
       if (parsed.kind === 'video') {
         const r = await resolveVideo(parsed.id)
@@ -1418,6 +1443,11 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
                   y esta es la única huella del plugin. */}
               {resolverLine && (
                 <p className="rounded-xl bg-slate-100 p-2 text-xs text-slate-600">{resolverLine}</p>
+              )}
+              {/* P1.2: qué dijo el reproductor nativo (ExoPlayer)
+                  cuando falló la reproducción en el último intento. */}
+              {playerErrorLine && (
+                <p className="rounded-xl bg-slate-100 p-2 text-xs text-slate-600">{playerErrorLine}</p>
               )}
               {diagAllFailed && (
                 <div className="space-y-2 rounded-xl bg-amber-50 p-3">
