@@ -39,6 +39,45 @@ export type LiveUpdateCheckStatus = 'up-to-date' | 'downloaded' | 'no-server' | 
 export interface LiveUpdateCheck {
   status: LiveUpdateCheckStatus
   version?: string
+  /** Texto del error cuando la verificación falló (para diagnóstico visible). */
+  error?: string
+  at?: string
+}
+
+/** Última verificación, guardada para que Administración la pueda mostrar. */
+const LAST_CHECK_KEY = 'pulso-live-update-last-check'
+
+export function getLastLiveUpdateCheck(): LiveUpdateCheck | null {
+  try {
+    const raw = localStorage.getItem(LAST_CHECK_KEY)
+    return raw ? (JSON.parse(raw) as LiveUpdateCheck) : null
+  } catch {
+    return null
+  }
+}
+
+function saveLastLiveUpdateCheck(check: LiveUpdateCheck): void {
+  try {
+    localStorage.setItem(LAST_CHECK_KEY, JSON.stringify(check))
+  } catch {
+    // Sin almacenamiento: el diagnóstico solo no se guarda.
+  }
+}
+
+/** Paquetes que el plugin tiene guardados en el teléfono, con su estado. */
+export interface LiveUpdateBundle {
+  version: string
+  status: string
+}
+
+export async function listLiveUpdateBundles(): Promise<LiveUpdateBundle[]> {
+  if (!isNative()) return []
+  try {
+    const { bundles } = await CapacitorUpdater.list()
+    return (bundles || []).map((b) => ({ version: b.version, status: b.status }))
+  } catch {
+    return []
+  }
 }
 
 /** Versión web activa: del bundle OTA si hay uno, si no la del APK. Nunca rompe. */
@@ -81,32 +120,51 @@ export async function checkForLiveUpdate(): Promise<LiveUpdateCheck> {
   try {
     const current = await getLiveUpdateInfo()
     const url =
-      `${LIVE_UPDATES_ENDPOINT}/api/updates` +
+      `${LIVE_UPDATES_ENDPOINT}/api/updates.php` +
       `?channel=${encodeURIComponent(LIVE_UPDATES_CHANNEL)}` +
       `&version_name=${encodeURIComponent(current.version)}`
     const res = await fetch(url, {
       cache: 'no-store',
       signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
     })
-    if (!res.ok) return { status: 'no-server' }
+    if (!res.ok) {
+      const check: LiveUpdateCheck = { status: 'no-server', error: `HTTP ${res.status}`, at: new Date().toISOString() }
+      saveLastLiveUpdateCheck(check)
+      return check
+    }
     const data = (await res.json()) as {
       version?: unknown
       url?: unknown
       checksum?: unknown
       sessionKey?: unknown
+      session_key?: unknown
     }
     const version = typeof data.version === 'string' ? data.version : ''
     const zipUrl = typeof data.url === 'string' ? data.url : ''
     // Sin versión nueva (o respuesta sin paquete): seguir con la actual.
-    if (!version || !zipUrl || version === current.version) return { status: 'up-to-date' }
+    if (!version || !zipUrl || version === current.version) {
+      const check: LiveUpdateCheck = { status: 'up-to-date', version: current.version, at: new Date().toISOString() }
+      saveLastLiveUpdateCheck(check)
+      return check
+    }
     const checksum = typeof data.checksum === 'string' ? data.checksum : undefined
-    const sessionKey = typeof data.sessionKey === 'string' ? data.sessionKey : undefined
+    // El servidor manda la llave de sesión como "sessionKey" (camelCase,
+    // como la API de Capgo) y también como "session_key" (spec local):
+    // aceptar las dos. Sin ella el plugin rechaza la descarga antes de
+    // pedir el zip ("Session key required when public key is present").
+    const sessionKeyRaw = data.sessionKey ?? data.session_key
+    const sessionKey = typeof sessionKeyRaw === 'string' ? sessionKeyRaw : undefined
     const bundle = await CapacitorUpdater.download({ url: zipUrl, version, checksum, sessionKey })
     await CapacitorUpdater.next({ id: bundle.id })
     console.info(`[live-updates] Paquete ${version} descargado; se activa al siguiente inicio.`)
-    return { status: 'downloaded', version }
+    const check: LiveUpdateCheck = { status: 'downloaded', version, at: new Date().toISOString() }
+    saveLastLiveUpdateCheck(check)
+    return check
   } catch (e) {
+    const message = e instanceof Error ? e.message : String(e)
     console.warn('[live-updates] Verificación omitida (sin servidor o sin internet).', e)
-    return { status: 'no-server' }
+    const check: LiveUpdateCheck = { status: 'no-server', error: message, at: new Date().toISOString() }
+    saveLastLiveUpdateCheck(check)
+    return check
   }
 }

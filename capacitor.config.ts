@@ -35,8 +35,8 @@ const config: CapacitorConfig = {
       // una conexión lenta confirmar a los 10 s sería prematuro y un
       // paquete bueno podría sufrir un regreso innecesario.
       appReadyTimeout: 30000,
-      updateUrl: 'https://updates.mercaislamx.com/api/updates',
-      channelUrl: 'https://updates.mercaislamx.com/api/channel',
+      updateUrl: 'https://updates.mercaislamx.com/api/updates.php',
+      channelUrl: 'https://updates.mercaislamx.com/api/channel.php',
       statsUrl: '',
       defaultChannel: 'pruebas',
       version: '1.0.0',

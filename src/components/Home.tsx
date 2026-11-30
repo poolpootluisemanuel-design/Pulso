@@ -88,6 +88,8 @@ export default function Home({ profile, sessions, workouts, onGoSessions, onGoTr
         <div className="min-w-0">
           <p className="text-xs font-bold uppercase tracking-wider text-pulso-dark">{profile.zone}</p>
           <h2 className="truncate text-2xl font-black text-night">Hola, {profile.name} 👋</h2>
+          {/* Marcador SOLO de prueba OTA 1.0.1 (canal pruebas): se quita antes de cualquier paquete a producción. */}
+          <p className="text-xs font-bold text-teal-dark">⚡ Prueba por aire · v1.0.1</p>
         </div>
         <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-pulso to-pulso-dark text-xl font-black text-white shadow-lg shadow-pulso/30">
           {profile.name.slice(0, 1).toUpperCase()}
