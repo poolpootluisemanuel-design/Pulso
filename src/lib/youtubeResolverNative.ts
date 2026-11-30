@@ -28,6 +28,10 @@ export interface NativeResolvedAudio {
    *  compararla con la URL que pidió el reproductor, sin mostrar
    *  nunca la URL completa. */
   urlHash?: string
+  /** Familia de la IP del parámetro "ip" de la URL resuelta
+   *  (P1.7): la IP que vio YouTube al resolver. Solo la familia,
+   *  nunca el valor de la IP. */
+  ipFamily?: 'v4' | 'v6'
 }
 
 interface PulsoResolverPlugin {
@@ -50,6 +54,8 @@ export interface NativeResolveDiag {
   urlCheck?: string
   /** Hash corto de la URL resuelta (P1.6). */
   urlHash?: string
+  /** Familia de la IP del parámetro "ip" de la URL resuelta (P1.7). */
+  ipFamily?: 'v4' | 'v6'
   /** Milisegundos que tardó el intento (hasta el resultado o el fallo). */
   ms?: number
   codigoError?: string
@@ -115,7 +121,7 @@ export async function resolveNativeVideo(videoId: string): Promise<NativeResolve
       recordNativeDiag({ llamado: true, resultado: 'sin-url', ms })
       return null
     }
-    recordNativeDiag({ llamado: true, resultado: 'ok', cliente: result.client, itag: result.itag, urlCheck: result.urlCheck, urlHash: result.urlHash, ms })
+    recordNativeDiag({ llamado: true, resultado: 'ok', cliente: result.client, itag: result.itag, urlCheck: result.urlCheck, urlHash: result.urlHash, ipFamily: result.ipFamily, ms })
     return result
   } catch (err) {
     const ms = Date.now() - started

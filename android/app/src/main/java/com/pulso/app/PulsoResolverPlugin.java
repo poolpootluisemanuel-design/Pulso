@@ -51,11 +51,14 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 import java.io.IOException;
+import java.net.Inet4Address;
+import java.net.InetAddress;
 import java.security.MessageDigest;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -147,13 +150,17 @@ public class PulsoResolverPlugin extends Plugin {
 
     /** Resuelve un video a su URL directa de audio.
         Devuelve { url, title, author, durationSec, thumbnail, client,
-        itag, mimeType, bitrate, urlCheck, urlHash } o rechaza con código:
+        itag, mimeType, bitrate, urlCheck, urlHash, ipFamily } o rechaza con código:
         "invalid-video-id" | "network" | "sabr-only" | "no-direct-url".
         urlCheck (P1.4) es el código HTTP de la verificación Range GET
         de la URL ("206", "403", ...) o "sin-conexion" si falló la red.
         urlHash (P1.6) son los primeros 8 hex del SHA-256 de la URL
         resuelta/verificada, para compararla con la que pide el
-        reproductor sin mostrar nunca la URL completa. */
+        reproductor sin mostrar nunca la URL completa.
+        ipFamily (P1.7) es la familia ("v4" o "v6") de la IP del
+        parámetro "ip" de la URL resuelta: la IP que vio YouTube al
+        resolver. Solo la familia, nunca el valor de la IP. Ausente
+        si la URL no trae el parámetro o no se puede determinar. */
     @PluginMethod
     public void resolve(PluginCall call) {
         String videoId = call.getString("videoId", "");
@@ -341,6 +348,26 @@ public class PulsoResolverPlugin extends Plugin {
         }
     }
 
+    // P1.7 (solo diagnóstico): familia de la IP del parámetro "ip"
+    // de la URL resuelta (la IP que vio YouTube al resolver): "v4"
+    // o "v6", o null si no hay parámetro o no se puede determinar.
+    // Nunca se devuelve el valor de la IP, solo su familia.
+    // InetAddress.getByName sobre un literal IP no hace consulta
+    // DNS: solo lo parsea (y lanza si no es una IP válida).
+    private static String ipFamilyOfUrl(String url) {
+        if (url == null || url.isEmpty()) return null;
+        try {
+            HttpUrl parsed = HttpUrl.parse(url);
+            if (parsed == null) return null;
+            String ip = parsed.queryParameter("ip");
+            if (ip == null || ip.isEmpty()) return null;
+            InetAddress address = InetAddress.getByName(ip);
+            return address instanceof Inet4Address ? "v4" : "v6";
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     /** Arma el resultado con la URL elegida y los metadatos del video. */
     private JSObject buildResult(String videoId, JSONObject player, String clientName, JSONObject format, String urlCheck) {
         JSONObject details = player.optJSONObject("videoDetails");
@@ -368,6 +395,8 @@ public class PulsoResolverPlugin extends Plugin {
         result.put("bitrate", format.optInt("bitrate", 0));
         result.put("urlCheck", urlCheck);
         result.put("urlHash", shortHash(format.optString("url", "")));
+        String ipFamily = ipFamilyOfUrl(format.optString("url", ""));
+        if (ipFamily != null) result.put("ipFamily", ipFamily);
         return result;
     }
 }

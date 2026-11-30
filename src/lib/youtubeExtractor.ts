@@ -110,7 +110,11 @@ export function formatResolveDiagLine(): string {
       // P1.6: hash corto de la URL resuelta, para compararlo con el
       // hash de la URL que pidió el reproductor.
       const hash = n.urlHash ? ` · hash ${n.urlHash}` : ''
-      phone = `Teléfono: ${n.cliente ?? 'ok'}${secs}${itag}${check}${hash}`
+      // P1.7: familia de la IP que vio YouTube al resolver (la URL
+      // de googlevideo va ligada a esa IP); solo la familia, nunca
+      // el valor de la IP.
+      const ip = n.ipFamily ? ` · ip ${n.ipFamily}` : ''
+      phone = `Teléfono: ${n.cliente ?? 'ok'}${secs}${itag}${check}${hash}${ip}`
       break
     }
     case 'rechazado': {

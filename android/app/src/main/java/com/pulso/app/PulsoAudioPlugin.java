@@ -58,9 +58,14 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.IOException;
+import java.net.Inet4Address;
+import java.net.InetAddress;
 import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import okhttp3.Dns;
 import okhttp3.OkHttpClient;
 import okhttp3.Response;
 
@@ -111,6 +116,23 @@ public class PulsoAudioPlugin extends Plugin {
 
     private static final AtomicReference<LastPlayerHttp> LAST_PLAYER_HTTP = new AtomicReference<>();
 
+    // P1.7: DNS solo-IPv4 para el reproductor. La URL de googlevideo
+    // está ligada a la IP que vio YouTube en la petición Innertube
+    // del resolver (en la práctica IPv4); el reproductor salía por
+    // la otra familia (IPv6) y googlevideo respondía 403 a la misma
+    // URL que al resolver le daba 206. Se filtra la lista del DNS
+    // del sistema a Inet4Address; si no queda ninguna, se devuelve
+    // la lista original (fallback al comportamiento por defecto en
+    // vez de fallar la resolución).
+    private static final Dns IPV4_ONLY_DNS = hostname -> {
+        List<InetAddress> all = Dns.SYSTEM.lookup(hostname);
+        List<InetAddress> v4 = new ArrayList<>();
+        for (InetAddress address : all) {
+            if (address instanceof Inet4Address) v4.add(address);
+        }
+        return v4.isEmpty() ? all : v4;
+    };
+
     // P1.5: cliente OkHttp para que ExoPlayer descargue el audio con la
     // misma pila de red que el resolver (P1.4 verificó 206 por OkHttp
     // mientras ExoPlayer con su pila por defecto daba "Source error").
@@ -119,6 +141,7 @@ public class PulsoAudioPlugin extends Plugin {
     // P1.6: interceptor solo-diagnóstico que registra la última
     // petición (código + hash de URL). Nunca tira ni guarda cuerpos.
     private static final OkHttpClient PLAYER_HTTP = new OkHttpClient.Builder()
+            .dns(IPV4_ONLY_DNS)
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
             .addInterceptor(chain -> {
