@@ -100,9 +100,9 @@ export default function App() {
   // patrón que Sesiones); solo una de las dos pestañas está montada
   // a la vez, así que 'close-map' prueba Rutas y luego Sesiones.
   const routesBackRef = useRef<RoutesBackHandle | null>(null)
-  // La música empieza siempre recogida en mini-barra; solo se expande
-  // cuando Luis la abre desde Entrenar. Al cambiar de pestaña se
-  // recoge sola (ver MusicPlayer: compact la recoge).
+  // La música empieza siempre recogida en mini-barra; se expande
+  // cuando Luis toca la ▲, en cualquier pestaña. Al cambiar de
+  // pestaña se recoge sola (ver MusicPlayer: compact la recoge).
   const [musicExpanded, setMusicExpanded] = useState(false)
   // Actividad en curso de Entrenar (GPS / música): para la barrita que
   // aparece al cambiar de pestaña y vuelve a Entrenar al tocarla.
@@ -718,9 +718,7 @@ export default function App() {
           compact={tab !== 'entrenar'}
           expanded={musicExpanded}
           onExpandedChange={setMusicExpanded}
-          immersive={mapImmersive}
           onPlayingChange={(m) => setActivity((prev) => ({ ...prev, music: m }))}
-          onGoTrain={() => goTab('entrenar')}
         />
       </div>
 

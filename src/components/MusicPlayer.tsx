@@ -97,20 +97,15 @@ function SeekBar({ current, total, onSeek, dark, large }: { current: number; tot
 
 export interface MusicStatus { playing: boolean; title: string; source: 'local' }
 
-export default function MusicPlayer({ profileId, compact, expanded, onExpandedChange, onPlayingChange, onGoTrain, immersive }: {
+export default function MusicPlayer({ profileId, compact, expanded, onExpandedChange, onPlayingChange }: {
   profileId: string
   compact?: boolean
   // Controlado desde App: la música empieza recogida en mini-barra en
-  // todas las pestañas; solo se expande cuando Luis la abre en Entrenar.
+  // todas las pestañas; la ▲ abre siempre la hoja expandida, en
+  // cualquier pestaña (nunca navega a Entrenar).
   expanded?: boolean
   onExpandedChange?: (v: boolean) => void
   onPlayingChange?: (m: MusicStatus) => void
-  onGoTrain?: () => void
-  /** Mapa inmersivo abierto: la ▲ abre la hoja del reproductor SOBRE
-   *  el mapa (no se sale a Entrenar). MusicPlayer nunca se desmonta:
-   *  solo cambia dónde se abre la hoja; el dock sube a z-40 en App
-   *  para que la hoja pinte por encima del mapa inmersivo (z-30). */
-  immersive?: boolean
 }) {
   const [keepScreenOn, setKeepScreenOn] = useState(true)
   const wakeLockRef = useRef<WakeLockSentinel | null>(null)
@@ -155,7 +150,8 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
 
   // Al cambiar de pestaña (compact) la hoja se recoge sola a
   // mini-barra: la música sigue sonando, pero no tapa el contenido
-  // de la pestaña nueva. En Entrenar solo se expande si Luis la abre.
+  // de la pestaña nueva. Se vuelve a abrir con la ▲ en cualquier
+  // pestaña.
   useEffect(() => {
     if (compact && expanded) onExpandedChange?.(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -610,17 +606,16 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
             </>
           )}
           <button
-            onClick={() => { if (immersive || !compact) onExpandedChange?.(true); else onGoTrain?.() }}
+            onClick={() => onExpandedChange?.(true)}
             className="inline-flex shrink-0 items-center justify-center rounded-full bg-white/10 p-2.5"
             aria-label="Expandir reproductor"
           >
             <IconChevronUp className="h-4 w-4" />
           </button>
-          {/* Sin botón "Entrenar →" en la mini-barra: la ▲ ya lleva a
-              Entrenar en las demás pestañas, y ese botón robaba el
-              espacio del título, que se cortaba como "Músic…". En el
-              mapa inmersivo la ▲ abre la hoja sobre el mapa (no se
-              sale de Sesiones). */}
+          {/* Sin botón "Entrenar →" en la mini-barra: la ▲ siempre
+              abre la hoja expandida, y ese botón robaba el espacio
+              del título, que se cortaba como "Músic…". En el mapa
+              inmersivo la ▲ abre la hoja sobre el mapa. */}
         </>
       ) : (
         <div className="flex h-full flex-col px-4 pb-4 pt-1">
