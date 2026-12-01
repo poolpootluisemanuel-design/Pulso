@@ -100,12 +100,12 @@ export default function LiveTrainingLayer({
           type="button"
           onClick={() => onToggle(!visible)}
           aria-pressed={visible}
-          className={`rounded-full px-3 py-2 text-sm font-bold shadow-sm ${visible ? 'bg-pulso text-night' : 'bg-white text-slate-600'}`}
+          className={`rounded-full px-3 py-2 text-sm font-bold shadow-sm ${visible ? 'bg-pulso text-night' : 'bg-base-100 text-base-content/70'}`}
         >
           {visible ? '🔴' : '⚪'} Entrenando ahora{trainers.length > 0 ? ` (${trainers.length})` : ''}
         </button>
         {visible && trainers.length === 0 && (
-          <span className="text-xs text-slate-500">Nadie entrena ahora mismo.</span>
+          <span className="text-xs text-base-content/70">Nadie entrena ahora mismo.</span>
         )}
       </div>
       {visible && trainers.length > 0 && (
@@ -115,7 +115,7 @@ export default function LiveTrainingLayer({
             return (
               <span
                 key={t.profileId}
-                className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${mine ? 'bg-teal/10 text-teal-dark' : 'bg-sage-50 text-slate-700'}`}
+                className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${mine ? 'bg-teal/10 text-teal-dark' : 'bg-base-200 text-base-content'}`}
               >
                 <span
                   className="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-black text-white"

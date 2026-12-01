@@ -36,7 +36,7 @@ import {
   saveCachedDeviceSongs,
   type DeviceSong,
 } from '../lib/deviceMusic'
-import { Btn, inputCls } from './ui'
+import { PulsoBtn, inputCls } from './ui'
 import { IconArrowDown, IconArrowUp, IconChevronDown, IconChevronUp, IconPause, IconPlay, IconSkipBack, IconSkipForward, IconX } from './icons'
 import { startAudioService, stopAudioService, updateMedia, addMediaControlListener, audioServiceSupported, playNativeUrl, pauseNative, seekNative, getNativePosition, addPlayerEventListener } from '../lib/audioService'
 import type { MediaControlAction, PlayerEventType } from '../lib/audioService'
@@ -78,7 +78,7 @@ function SeekBar({ current, total, onSeek, dark, large }: { current: number; tot
   return (
     <div>
       <div
-        className={`${large ? 'h-2.5' : 'h-1.5'} w-full cursor-pointer rounded-full ${dark ? 'bg-white/20' : 'bg-slate-200'}`}
+        className={`${large ? 'h-2.5' : 'h-1.5'} w-full cursor-pointer rounded-full ${dark ? 'bg-white/20' : 'bg-base-300'}`}
         onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); onSeek(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width))) }}
         role="slider"
         aria-label="Adelantar en la canción"
@@ -87,7 +87,7 @@ function SeekBar({ current, total, onSeek, dark, large }: { current: number; tot
       >
         <div className="h-full rounded-full bg-pulso" style={{ width: `${pct}%` }} />
       </div>
-      <div className={`mt-0.5 flex justify-between ${large ? 'text-sm' : 'text-[11px]'} ${dark ? 'text-white/60' : 'text-slate-500'}`}>
+      <div className={`mt-0.5 flex justify-between ${large ? 'text-sm' : 'text-[11px]'} ${dark ? 'text-white/60' : 'text-base-content/70'}`}>
         <span>{fmtTime(current)}</span>
         <span>{fmtTime(total)}</span>
       </div>
@@ -572,7 +572,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
       ref={sheetRef}
       className={!expanded
         ? 'flex items-center gap-2 rounded-2xl bg-night px-2 py-2 text-white shadow-xl shadow-night/40'
-        : 'pulso-player-sheet overflow-y-auto rounded-t-3xl border border-slate-100 bg-white shadow-xl shadow-night/20 transition-transform duration-300 ease-out'}
+        : 'pulso-player-sheet overflow-y-auto rounded-t-3xl border border-base-300 bg-base-100 shadow-xl shadow-night/20 transition-transform duration-300 ease-out'}
       style={expanded ? { transform: dragging ? `translateY(${dragY}px)` : `translateY(${sheetIn ? 0 : 100}%)`, opacity: sheetIn || dragging ? 1 : 0 } : undefined}
     >
       {!expanded ? (
@@ -630,7 +630,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
             onTouchMove={handleDragMove}
             onTouchEnd={handleDragEnd}
           >
-            <div className="mx-auto h-1.5 w-12 rounded-full bg-slate-300" />
+            <div className="mx-auto h-1.5 w-12 rounded-full bg-base-300" />
           </div>
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-base font-bold">🎵 Música para entrenar</h3>
@@ -649,7 +649,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
             <p className="mt-3 w-full truncate text-center text-lg font-bold">
               {currentLocal ? cleanTrackName(currentLocal.name) : 'Sin canción'}
             </p>
-            <p className="text-sm text-slate-500">
+            <p className="text-sm text-base-content/70">
               {localTracks.length > 0
                 ? `${localIndex + 1} de ${localTracks.length} · ${localPlaying ? 'Sonando…' : 'En pausa'}`
                 : 'Música local · sin canción'}
@@ -686,15 +686,15 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
             </div>
           </div>
 
-          <p className="mt-2 text-center text-xs text-slate-400">Sigue sonando con la pantalla apagada y al salir de la app.</p>
+          <p className="mt-2 text-center text-xs text-base-content/70">Sigue sonando con la pantalla apagada y al salir de la app.</p>
 
           <div className="mt-3 space-y-3">
             {nativeMusic ? (
               <>
-                <Btn variant="teal" className="w-full" onClick={() => void loadDeviceSongs()} disabled={deviceLoading}>
+                <PulsoBtn variant="teal" className="w-full" onClick={() => void loadDeviceSongs()} disabled={deviceLoading}>
                   {deviceLoading ? '🔍 Buscando…' : deviceLoaded ? '🔄 Actualizar mis canciones' : '🎵 Mis canciones del teléfono'}
-                </Btn>
-                {deviceStatus && <p className="rounded-xl bg-sage-100 p-2 text-sm text-slate-600">{deviceStatus}</p>}
+                </PulsoBtn>
+                {deviceStatus && <p className="rounded-xl bg-base-200 p-2 text-sm text-base-content/70">{deviceStatus}</p>}
                 {deviceSongs.length > 0 && (
                   <input
                     className={inputCls}
@@ -713,9 +713,9 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
               className="hidden"
               onChange={(e) => { pickLocalFiles(e.target.files); e.target.value = '' }}
             />
-            <Btn variant="teal" className="w-full" onClick={() => fileInputRef.current?.click()}>
+            <PulsoBtn variant="teal" className="w-full" onClick={() => fileInputRef.current?.click()}>
               {nativeMusic ? '📂 …o elegir archivos a mano' : '📂 Elegir archivos de mi teléfono'}
-            </Btn>
+            </PulsoBtn>
             {customErr && <p className="rounded-xl bg-red-50 p-2 text-sm text-red-700">{customErr}</p>}
 
             {localTracks.length > 0 && (
@@ -724,18 +724,18 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
                   .map((t, i) => ({ t, i }))
                   .filter(({ t }) => !deviceQuery.trim() || t.name.toLowerCase().includes(deviceQuery.trim().toLowerCase()))
                   .map(({ t, i }) => (
-                    <div key={t.url} className={`flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm ${i === localIndex ? 'bg-teal/10 font-bold text-teal-dark' : 'bg-sage-50 text-slate-700'}`}>
+                    <div key={t.url} className={`flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm ${i === localIndex ? 'bg-teal/10 font-bold text-teal-dark' : 'bg-base-200 text-base-content'}`}>
                       <button onClick={() => playLocal(i)} className="min-w-0 flex-1 truncate text-left">
                         {i === localIndex && localPlaying ? <IconPlay className="mr-1 inline h-3.5 w-3.5 align-middle" /> : null}{cleanTrackName(t.name)}
                       </button>
-                      {t.durationMs ? <span className="shrink-0 text-xs text-slate-400">{formatDuration(t.durationMs)}</span> : null}
+                      {t.durationMs ? <span className="shrink-0 text-xs text-base-content/70">{formatDuration(t.durationMs)}</span> : null}
                       <button onClick={() => moveLocalTrack(i, -1)} disabled={i === 0} aria-label="Subir en la lista" className="inline-flex shrink-0 items-center justify-center p-1 disabled:opacity-30"><IconArrowUp className="h-4 w-4" /></button>
                       <button onClick={() => moveLocalTrack(i, 1)} disabled={i === localTracks.length - 1} aria-label="Bajar en la lista" className="inline-flex shrink-0 items-center justify-center p-1 disabled:opacity-30"><IconArrowDown className="h-4 w-4" /></button>
                       <button onClick={() => removeLocalTrack(i)} aria-label="Quitar de la lista" className="inline-flex shrink-0 items-center justify-center p-1"><IconX className="h-4 w-4" /></button>
                     </div>
                   ))}
                 <button
-                  className="w-full text-center text-sm text-slate-500 underline"
+                  className="w-full text-center text-sm text-base-content/70 underline"
                   onClick={() => {
                     localTracks.forEach((t) => URL.revokeObjectURL(t.url))
                     setLocalTracks([])
@@ -753,17 +753,23 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
               </div>
             )}
             {localTracks.length === 0 && (
-              <p className="rounded-xl bg-sage-100 p-2 text-sm text-slate-600">Aún no elegiste canciones. Toca «Mis canciones del teléfono» para leer las de tu teléfono.</p>
+              <p className="rounded-xl bg-base-200 p-2 text-sm text-base-content/70">Aún no elegiste canciones. Toca «Mis canciones del teléfono» para leer las de tu teléfono.</p>
             )}
           </div>
 
           <div className="flex items-center justify-between rounded-xl bg-sage-100 px-3 py-2">
             <span className="text-sm font-semibold text-teal-dark">🔆 Mantener pantalla encendida</span>
+            {/* Toggle de pantalla encendida (spec §8.1, patrón
+                corregido): nunca texto blanco sobre lila (antes
+                `bg-teal text-white`, 3,17:1). Prendido = tinte rosa
+                con texto oscuro y borde primary (10,66:1); apagado =
+                base-300 con texto oscuro (10,54:1). El borde
+                transparente en apagado mantiene el tamaño. */}
             <button
               role="switch"
               aria-checked={keepScreenOn}
               onClick={() => setKeepScreenOn(!keepScreenOn)}
-              className={`rounded-full px-3 py-1 text-sm font-bold ${keepScreenOn ? 'bg-teal text-white' : 'bg-slate-300 text-slate-700'}`}
+              className={`rounded-full border px-3 py-1 text-sm font-bold ${keepScreenOn ? 'border-primary bg-primary/15 text-base-content' : 'border-transparent bg-base-300 text-base-content'}`}
             >
               {keepScreenOn ? 'Sí' : 'No'}
             </button>

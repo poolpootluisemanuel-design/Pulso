@@ -6,7 +6,7 @@ import { subscribeLiveTrainers, type LiveTrainer } from '../lib/liveTraining'
 import SessionChat from './SessionChat'
 import LiveTrainingLayer, { liveTrainersToMarkers } from './LiveTrainingLayer'
 import { formatDate, todayISO, weekdayName } from '../lib/utils'
-import { Btn, Card, Empty, Field, inputCls, selectCls, Tag } from './ui'
+import { PulsoBtn, PulsoCard, Empty, Field, inputCls, selectCls, Tag, Segmented } from './ui'
 // El mapa (MapLibre, ~1 MB) solo se descarga cuando se abre la vista
 // de mapa, no en la primera carga de la app.
 const MapView = lazy(() => import('./MapView'))
@@ -35,6 +35,12 @@ export interface SessionsBackHandle {
   /** Vuelve la vista a 'lista'; el borrador de crear, el chat
    *  abierto, los filtros y la caché de RSVP se conservan. */
   closeMap: () => void
+  /** Hoja de chat abierta (Fase 3, spec §3.4): el chat es una hoja
+   *  abierta y entra en el orden de atrás antes que el mapa. */
+  hasChat: boolean
+  /** Cierra la hoja de chat sin desmontar nada; Luis se queda en
+   *  la lista de sesiones con filtros y RSVP intactos. */
+  closeChat: () => void
 }
 
 export default function SessionsTab({ profile, sessions, onRefresh, createSignal = 0, guest = false, onNeedAccount, gpsActive = false, onMapImmersiveChange, backButtonRef }: { profile: Profile; sessions: SessionItem[]; onRefresh: () => void; createSignal?: number; guest?: boolean; onNeedAccount?: () => void; gpsActive?: boolean; onMapImmersiveChange?: (active: boolean) => void; backButtonRef?: MutableRefObject<SessionsBackHandle | null> }) {
@@ -72,11 +78,22 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
   // 'lista'. Antes se remontaba SessionsTab y se perdían el borrador
   // de crear (que vive fuera del condicional de vista), el chat
   // abierto, los filtros y la caché de RSVP.
+  // Fase 3 (spec §3.4, posición declarada antes de implementar): la
+  // hoja de chat es una hoja abierta — se cierra con atrás ANTES que
+  // el mapa inmersivo y antes de volver a la lista de sesiones
+  // (slot `close-session-chat` en backButton.ts, patrón ref
+  // existente). En la práctica el chat solo se abre desde la lista,
+  // así que atrás con el chat abierto cierra el chat y Luis se
+  // queda en la lista, sin remontar nada.
   useEffect(() => {
     if (!backButtonRef) return
-    backButtonRef.current = { closeMap: () => setView('lista') }
+    backButtonRef.current = {
+      closeMap: () => setView('lista'),
+      hasChat: openChatId !== null,
+      closeChat: () => setOpenChatId(null),
+    }
     return () => { backButtonRef.current = null }
-  }, [backButtonRef])
+  }, [backButtonRef, openChatId])
   // Estado de la hoja inferior inmersiva (contraída / media /
   // expandida). Empieza en media, como antes.
   const [sheetState, setSheetState] = useState<SheetState>('medium')
@@ -210,15 +227,18 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-black text-teal-dark">Sesiones y eventos</h2>
-        <Btn variant="coral" onClick={() => { if (guest) { onNeedAccount?.(); return } setShowForm(!showForm) }}>+ Crear</Btn>
+        <h2 className="text-2xl font-black text-base-content">Sesiones y eventos</h2>
+        <PulsoBtn variant="coral" onClick={() => { if (guest) { onNeedAccount?.(); return } setShowForm(!showForm) }}>+ Crear</PulsoBtn>
       </div>
 
-      {msg && <p className="rounded-xl bg-teal/10 p-2 text-sm text-teal-dark">{msg}</p>}
-      {err && <p className="rounded-xl bg-red-50 p-2 text-sm text-red-700">{err}</p>}
+      {/* `alert` DaisyUI directo (mismo estilo que AlertBanner, sin
+          su envoltorio de página: dentro de la pestaña doblaría el
+          margen). */}
+      {msg && <p role="alert" className="alert alert-success rounded-3xl text-sm shadow-md">{msg}</p>}
+      {err && <p role="alert" className="alert alert-error rounded-3xl text-sm shadow-md">{err}</p>}
 
       {showForm && (
-        <Card>
+        <PulsoCard>
           <form onSubmit={create} className="space-y-3">
             <Field label="Título"><input className={inputCls} value={title} onChange={(e) => setTitle(e.target.value)} required placeholder="Ej. Pádel entre semana" /></Field>
             <div className="grid grid-cols-2 gap-2">
@@ -235,7 +255,7 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
             <div className="grid grid-cols-2 gap-2">
               <Field label="Fecha">
                 <input className={inputCls} type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
-                {date && <p className="text-xs text-slate-500">Es {weekdayName(date)} — verifica que sea el día que quieres.</p>}
+                {date && <p className="text-xs text-base-content/60">Es {weekdayName(date)} — verifica que sea el día que quieres.</p>}
               </Field>
               <Field label="Hora"><input className={inputCls} type="time" value={time} onChange={(e) => setTime(e.target.value)} required /></Field>
             </div>
@@ -243,17 +263,17 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
             {/* Ubicación en el mapa: opcional. Si no se pone, la sesión
                 solo sale en la lista. */}
             <div>
-              <p className="mb-1 text-sm font-medium text-slate-700">Ubicación en el mapa (opcional)</p>
+              <p className="mb-1 text-sm font-medium text-base-content">Ubicación en el mapa (opcional)</p>
               <div className="flex gap-2">
-                <Btn type="button" variant="teal" className="flex-1" onClick={useMyLocation} disabled={locBusy}>
+                <PulsoBtn type="button" variant="teal" className="flex-1" onClick={useMyLocation} disabled={locBusy}>
                   {locBusy ? 'Tomando ubicación…' : '📍 Usar mi ubicación'}
-                </Btn>
+                </PulsoBtn>
                 {lat !== null && lng !== null && (
-                  <Btn type="button" variant="ghost" onClick={() => { setLat(null); setLng(null); setLocMsg('') }}>Quitar</Btn>
+                  <PulsoBtn type="button" variant="ghost" onClick={() => { setLat(null); setLng(null); setLocMsg('') }}>Quitar</PulsoBtn>
                 )}
               </div>
-              {locMsg && <p className="mt-1 text-xs font-semibold text-teal-dark">{locMsg}</p>}
-              <p className="mt-1 text-xs text-slate-500">Si estás en el lugar de la sesión, guárdalo aquí y saldrá en el mapa.</p>
+              {locMsg && <p className="mt-1 text-xs font-semibold text-base-content">{locMsg}</p>}
+              <p className="mt-1 text-xs text-base-content/60">Si estás en el lugar de la sesión, guárdalo aquí y saldrá en el mapa.</p>
             </div>
             <Field label="Zona">
               <select className={selectCls} value={profile.zone} disabled>
@@ -261,16 +281,21 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
               </select>
             </Field>
             <Field label="Cupo (personas)"><input className={inputCls} type="number" min="2" max="50" value={capacity} onChange={(e) => setCapacity(e.target.value)} required /></Field>
-            <Btn type="submit" variant="coral" className="w-full">Crear sesión</Btn>
+            <PulsoBtn type="submit" variant="coral" className="w-full">Crear sesión</PulsoBtn>
           </form>
-        </Card>
+        </PulsoCard>
       )}
 
-      {/* Vista Lista / Mapa */}
-      <div className="flex gap-2">
-        <button onClick={() => setView('lista')} className={`pulso-press flex-1 rounded-full px-3 py-2 text-sm font-bold ${view === 'lista' ? 'bg-night text-white' : 'bg-white text-slate-600 shadow-sm'}`}>📋 Lista</button>
-        <button onClick={openMap} className={`pulso-press flex-1 rounded-full px-3 py-2 text-sm font-bold ${view === 'mapa' ? 'bg-night text-white' : 'bg-white text-slate-600 shadow-sm'}`}>🗺️ Mapa ({withCoords.length})</button>
-      </div>
+      {/* Vista Lista / Mapa: Segmented único (spec §3.3.3; el
+          tester de Fase 1 anotó que seguía con patrón manual). */}
+      <Segmented
+        value={view}
+        onChange={(id) => { if (id === 'mapa') openMap(); else setView('lista') }}
+        options={[
+          { id: 'lista', label: '📋 Lista' },
+          { id: 'mapa', label: `🗺️ Mapa (${withCoords.length})` },
+        ]}
+      />
 
       {view === 'mapa' && !showImmersiveMap && (
         <div className="space-y-3">
@@ -288,19 +313,19 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
                         const list = rsvps[s.id]
                         const confirmed = list?.filter((r) => r.status === 'confirmed').length ?? 0
                         return (
-                          <div key={s.id} className="rounded-xl bg-white p-2 shadow-sm">
-                            <p className="text-sm font-bold text-night">{sportEmoji(s.sport)} {s.title}</p>
-                            <p className="text-xs text-slate-500">{weekdayName(s.date)} {formatDate(s.date)} · {s.time} · {s.place}</p>
-                            <p className="text-xs font-semibold text-teal-dark">Cupo {confirmed}/{s.capacity} · {s.host_name}</p>
+                          <div key={s.id} className="rounded-xl bg-base-200 p-2 shadow-sm">
+                            <p className="text-sm font-bold text-base-content">{sportEmoji(s.sport)} {s.title}</p>
+                            <p className="text-xs text-base-content/60">{weekdayName(s.date)} {formatDate(s.date)} · {s.time} · {s.place}</p>
+                            <p className="text-xs font-semibold text-base-content/70">Cupo {confirmed}/{s.capacity} · {s.host_name}</p>
                           </div>
                         )
                       })}
-                      <p className="pt-1 text-center text-[11px] text-slate-500">Toca un marcador en el mapa para ver deporte, fecha, hora, lugar y cupos.</p>
+                      <p className="pt-1 text-center text-[11px] text-base-content/60">Toca un marcador en el mapa para ver deporte, fecha, hora, lugar y cupos.</p>
                     </div>
                   </MapBottomSheet>
                 </div>
               </Suspense>
-              <p className="text-center text-xs text-slate-500">Toca un marcador para ver deporte, fecha, hora, lugar y cupos. Las sesiones sin ubicación solo salen en la lista. Las rutas para entrenar están en la pestaña Rutas.</p>
+              <p className="text-center text-xs text-base-content/60">Toca un marcador para ver deporte, fecha, hora, lugar y cupos. Las sesiones sin ubicación solo salen en la lista. Las rutas para entrenar están en la pestaña Rutas.</p>
             </>
           )}
         </div>
@@ -324,12 +349,22 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
                 immersive
               />
             </Suspense>
-            {/* Pastilla flotante: salir a la lista + crear sesión. */}
+            {/* Pastilla flotante: salir a la lista + crear sesión.
+                Segmented único (spec §3.3.3), como el cambio
+                Lista/Mapa de arriba; + Crear es btn-primary. */}
             <div className="absolute left-2 z-20 flex items-center gap-2" style={{ top: 'calc(env(safe-area-inset-top, 0px) + 10px)' }}>
-              <button type="button" onClick={() => setView('lista')} className="pulso-press rounded-full bg-white/95 px-3 py-2 text-sm font-black text-night shadow-lg">← Lista</button>
-              <span className="rounded-full bg-night/85 px-3 py-2 text-xs font-bold text-white shadow-lg">🗺️ Mapa · {profile.zone}</span>
+              <div className="shadow-lg">
+                <Segmented
+                  value="mapa"
+                  onChange={(id) => { if (id === 'lista') setView('lista') }}
+                  options={[
+                    { id: 'lista', label: '← Lista' },
+                    { id: 'mapa', label: `🗺️ Mapa · ${profile.zone}` },
+                  ]}
+                />
+              </div>
               {!guest && (
-                <button type="button" onClick={() => { setView('lista'); setShowForm(true) }} className="pulso-press rounded-full bg-pulso px-3 py-2 text-sm font-black text-night shadow-lg">+ Crear</button>
+                <PulsoBtn variant="coral" size="sm" className="shadow-lg" onClick={() => { setView('lista'); setShowForm(true) }}>+ Crear</PulsoBtn>
               )}
             </div>
           </div>
@@ -347,12 +382,12 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
                     type="button"
                     onClick={() => setShowLive(!showLive)}
                     aria-pressed={showLive}
-                    className={`pulso-press rounded-full px-3 py-1.5 text-xs font-bold shadow-sm ${showLive ? 'bg-pulso text-night' : 'bg-white text-slate-600'}`}
+                    className={`pulso-press rounded-full px-3 py-1.5 text-xs font-bold shadow-sm ${showLive ? 'bg-pulso text-night' : 'border border-base-300 bg-base-100 text-base-content/70'}`}
                   >
                     {showLive ? '🔴' : '⚪'} Entrenando ahora{liveTrainers.length > 0 ? ` (${liveTrainers.length})` : ''}
                   </button>
                   {showLive && liveTrainers.length === 0 && (
-                    <span className="text-xs text-slate-500">Nadie entrena ahora mismo.</span>
+                    <span className="text-xs text-base-content/60">Nadie entrena ahora mismo.</span>
                   )}
                 </div>
               </div>
@@ -363,14 +398,14 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
                 const list = rsvps[s.id]
                 const confirmed = list?.filter((r) => r.status === 'confirmed').length ?? 0
                 return (
-                  <div key={s.id} className="rounded-xl bg-white p-2 shadow-sm">
-                    <p className="text-sm font-bold text-night">{sportEmoji(s.sport)} {s.title}</p>
-                    <p className="text-xs text-slate-500">{weekdayName(s.date)} {formatDate(s.date)} · {s.time} · {s.place}</p>
-                    <p className="text-xs font-semibold text-teal-dark">Cupo {confirmed}/{s.capacity} · {s.host_name}</p>
+                  <div key={s.id} className="rounded-xl bg-base-200 p-2 shadow-sm">
+                    <p className="text-sm font-bold text-base-content">{sportEmoji(s.sport)} {s.title}</p>
+                    <p className="text-xs text-base-content/60">{weekdayName(s.date)} {formatDate(s.date)} · {s.time} · {s.place}</p>
+                    <p className="text-xs font-semibold text-base-content/70">Cupo {confirmed}/{s.capacity} · {s.host_name}</p>
                   </div>
                 )
               })}
-              <p className="pt-1 text-center text-[11px] text-slate-500">Toca un marcador en el mapa para ver deporte, fecha, hora, lugar y cupos.</p>
+              <p className="pt-1 text-center text-[11px] text-base-content/60">Toca un marcador en el mapa para ver deporte, fecha, hora, lugar y cupos.</p>
             </div>
           </MapBottomSheet>
         </div>
@@ -383,24 +418,23 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
             const mine = list?.find((r) => r.profile_id === profile.id)
             const confirmed = list?.filter((r) => r.status === 'confirmed').length ?? 0
             return (
-              <Card key={s.id}>
+              <PulsoCard key={s.id}>
                 <div className="flex gap-2"><Tag>{s.sport}</Tag><Tag>{s.level}</Tag><Tag>{s.zone}</Tag>{typeof s.lat === 'number' && <Tag>📍 En mapa</Tag>}</div>
                 <p className="mt-2 text-lg font-bold">{s.title}</p>
-                <p className="text-sm text-slate-600">{weekdayName(s.date)} {formatDate(s.date)} · {s.time} · {s.place}</p>
-                <p className="text-sm text-slate-500">Organiza {s.host_name} · Cupo {confirmed}/{s.capacity}</p>
-                <div className="mt-2 flex gap-2">
-                  <button className="text-sm font-semibold text-teal-dark underline" onClick={() => loadRsvps(s.id)}>
+                <p className="text-sm text-base-content/70">{weekdayName(s.date)} {formatDate(s.date)} · {s.time} · {s.place} · Organiza {s.host_name} · Cupo {confirmed}/{s.capacity}</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <PulsoBtn variant="ghost" size="sm" onClick={() => loadRsvps(s.id)}>
                     Ver quién va ({confirmed})
-                  </button>
-                  <button className="text-sm font-semibold text-teal-dark underline" onClick={async () => {
+                  </PulsoBtn>
+                  <PulsoBtn variant="ghost" size="sm" onClick={async () => {
                     if (guest) { onNeedAccount?.(); return }
                     await loadRsvps(s.id)
                     setOpenChatId(openChatId === s.id ? null : s.id)
                   }}>
                     💬 Chat
-                  </button>
+                  </PulsoBtn>
                   {!mine && (
-                    <Btn variant="coral" className="px-3 py-1.5 text-sm" onClick={async () => {
+                    <PulsoBtn variant="coral" size="sm" className="px-3 py-1.5" onClick={async () => {
                       if (guest) { onNeedAccount?.(); return }
                       setErr('')
                       try {
@@ -414,17 +448,17 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
                         )
                         await loadRsvps(s.id)
                       } catch (e2) { setErr(e2 instanceof Error ? e2.message : 'No te pudiste apuntar.') }
-                    }}>Me apunto</Btn>
+                    }}>Me apunto</PulsoBtn>
                   )}
                   {mine && confirmCancelId !== s.id && (
-                    <button className="text-sm text-red-500 underline" onClick={() => setConfirmCancelId(s.id)}>
+                    <PulsoBtn variant="ghost" size="sm" className="text-error" onClick={() => setConfirmCancelId(s.id)}>
                       Cancelar ({mine.status === 'confirmed' ? 'confirmado' : 'en espera'})
-                    </button>
+                    </PulsoBtn>
                   )}
                   {mine && confirmCancelId === s.id && (
-                    <span className="flex items-center gap-2 text-sm">
+                    <span className="flex flex-wrap items-center gap-2 text-sm">
                       <span className="font-semibold">¿Seguro que cancelas tu lugar?</span>
-                      <button className="font-bold text-red-600 underline" onClick={async () => {
+                      <PulsoBtn variant="ghost" size="sm" className="font-bold text-error" onClick={async () => {
                         setErr('')
                         setConfirmCancelId(null)
                         try {
@@ -434,8 +468,8 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
                         } catch (e2) { setErr(e2 instanceof Error ? e2.message : 'No se pudo cancelar. Revisa tu internet e inténtalo de nuevo.') }
                       }}>
                         Sí, cancelar
-                      </button>
-                      <button className="text-slate-500 underline" onClick={() => setConfirmCancelId(null)}>No</button>
+                      </PulsoBtn>
+                      <PulsoBtn variant="ghost" size="sm" onClick={() => setConfirmCancelId(null)}>No</PulsoBtn>
                     </span>
                   )}
                 </div>
@@ -443,37 +477,58 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
                     es una hoja inferior que SOLO se abre al tocar el
                     botón 💬 de una sesión, nunca al entrar a Sesiones.
                     La hoja se renderiza al final del componente. */}
-              </Card>
+              </PulsoCard>
             )
           })}
         </div>
       ))}
-      {/* Hoja del chat de la sesión abierta (una a la vez). */}
+      {/* Hoja del chat de la sesión abierta (una a la vez). Fase 3:
+          pasa a BottomSheet (MapBottomSheet, spec §3.3.4) con el
+          mismo tirador que el mapa, como PublicProfile en Fase 2:
+          flota encima del muelle de música (.pulso-sheet-bottom,
+          z-40) y la navegación y la mini-barra quedan visibles.
+          Tocar fuera o ✕ Cerrar la cierra; atrás la cierra antes
+          de volver a la lista (slot close-session-chat, spec §3.4).
+          El interior de SessionChat no se rediseña (spec §7). */}
       {(() => {
         const chatSession = sessions.find((s) => s.id === openChatId) ?? null
         if (!chatSession) return null
         const list = rsvps[chatSession.id]
         const isParticipant = chatSession.host_id === profile.id || list?.find((r) => r.profile_id === profile.id)?.status === 'confirmed'
         return (
-          <div className="fixed inset-0 z-50 flex items-end justify-center bg-night/50" onClick={() => setOpenChatId(null)}>
-            <div
-              className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-t-3xl bg-[#FFF9F0] p-3 shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
+          <div className={`${gpsActive ? 'pulso-sheet-bottom-gps' : 'pulso-sheet-bottom'} fixed inset-x-0 top-0 z-40 mx-auto w-full max-w-2xl`} role="dialog" aria-label={`Chat de ${chatSession.title}`}>
+            {/* Fondo: cubre hasta encima del muelle de música; la
+                navegación y la mini-barra quedan fuera y visibles.
+                Tocar fuera cierra. */}
+            <div className="absolute inset-0 bg-night/70" onClick={() => setOpenChatId(null)} />
+            <MapBottomSheet
+              title={`Chat · ${chatSession.title}`}
+              count={0}
+              collapsedTitle={`💬 Chat · ${chatSession.title}`}
+              sheetClassName="bg-base-100"
+              header={(
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="min-w-0 truncate text-lg font-bold text-base-content">💬 Chat · {chatSession.title}</h3>
+                  <PulsoBtn variant="ghost" size="sm" onClick={() => setOpenChatId(null)}>✕ Cerrar</PulsoBtn>
+                </div>
+              )}
             >
-              <SessionChat
-                sessionId={chatSession.id}
-                sessionTitle={chatSession.title}
-                profileId={profile.id}
-                profileName={profile.name}
-                isParticipant={isParticipant}
-                isAdmin={profile.is_admin === true}
-                onClose={() => setOpenChatId(null)}
-              />
-            </div>
+              <div className="pb-1">
+                <SessionChat
+                  sessionId={chatSession.id}
+                  sessionTitle={chatSession.title}
+                  profileId={profile.id}
+                  profileName={profile.name}
+                  isParticipant={isParticipant}
+                  isAdmin={profile.is_admin === true}
+                  onClose={() => setOpenChatId(null)}
+                />
+              </div>
+            </MapBottomSheet>
           </div>
         )
       })()}
-      <p className="text-center text-xs text-slate-500">Zonas disponibles: {ZONES.join(' · ')}</p>
+      <p className="text-center text-xs text-base-content/60">Zonas disponibles: {ZONES.join(' · ')}</p>
     </div>
   )
 }

@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SessionMessage } from '../lib/sessionChat'
 import { deleteSessionMessage, listSessionMessages, sendSessionMessage, subscribeSessionMessages } from '../lib/sessionChat'
-import { Btn, Empty, inputCls } from './ui'
+import { PulsoBtn, Empty, inputCls } from './ui'
 
 function formatHour(iso: string): string {
   const d = new Date(iso)
@@ -102,7 +102,7 @@ export default function SessionChat({
   }
 
   return (
-    <div className="overflow-hidden rounded-3xl border border-slate-100 bg-white shadow-md shadow-night/5">
+    <div className="overflow-hidden rounded-3xl border border-base-300 bg-base-100 shadow-md">
       {/* Cabecera azul noche PULSO */}
       <div className="flex items-start justify-between gap-2 bg-night px-4 py-3">
         <div className="min-w-0">
@@ -117,8 +117,8 @@ export default function SessionChat({
       </div>
 
       {/* Lista de mensajes */}
-      <div className="max-h-80 space-y-2 overflow-y-auto bg-night-50 p-3">
-        {loading && <p className="py-6 text-center text-sm text-slate-500">Cargando mensajes…</p>}
+      <div className="max-h-80 space-y-2 overflow-y-auto bg-base-200 p-3">
+        {loading && <p className="py-6 text-center text-sm text-base-content/60">Cargando mensajes…</p>}
         {!loading && messages.length === 0 && (
           <Empty text="Aún no hay mensajes en esta sesión. ¡Sé el primero en saludar! 👋" />
         )}
@@ -127,23 +127,29 @@ export default function SessionChat({
           const canDelete = mine || isAdmin
           return (
             <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
-              <div className={`max-w-[85%] rounded-2xl px-3 py-2 ${mine ? 'rounded-br-sm bg-pulso text-night' : 'rounded-bl-sm bg-white text-slate-800 shadow-sm'}`}>
-                <p className={`text-xs font-bold ${mine ? 'text-white/85' : 'text-teal-dark'}`}>
+              <div className={`max-w-[85%] rounded-2xl px-3 py-2 ${mine ? 'rounded-br-sm bg-pulso text-night' : 'rounded-bl-sm border border-base-300 bg-base-100 text-base-content shadow-sm'}`}>
+                {/* Fase 5 (6c, auditor Fase 3): nombres de autor a
+                    text-base-content (6,78:1 propia / 12,37:1 ajena);
+                    hora y «Borrar» a text-night con opacidad ≥90%
+                    (5,23:1 propia / 8,72:1 ajena). Antes: text-primary
+                    2,94:1, text-night/70 3,45:1, text-night/60 2,81:1
+                    y text-base-content/50 2,84:1 — todos bajo AA. */}
+                <p className="text-xs font-bold text-base-content">
                   {mine ? 'Tú' : m.author_name}
                 </p>
                 <p className="whitespace-pre-wrap break-words text-sm">{m.text}</p>
-                <p className={`text-right text-[11px] ${mine ? 'text-white/70' : 'text-slate-400'}`}>
+                <p className="text-right text-[11px] text-night/90">
                   {formatHour(m.created_at)}
                 </p>
                 {canDelete && (
                   <p className="mt-1 text-right">
                     {confirmDeleteId === m.id ? (
                       <span className="flex justify-end gap-2">
-                        <button type="button" className="text-[11px] font-bold text-red-600 underline" onClick={() => void removeMessage(m.id)}>Sí, borrar</button>
-                        <button type="button" className="text-[11px] text-slate-500 underline" onClick={() => setConfirmDeleteId(null)}>Cancelar</button>
+                        <button type="button" className="text-[11px] font-bold text-error underline" onClick={() => void removeMessage(m.id)}>Sí, borrar</button>
+                        <button type="button" className="text-[11px] text-night/90 underline" onClick={() => setConfirmDeleteId(null)}>Cancelar</button>
                       </span>
                     ) : (
-                      <button type="button" className={`text-[11px] underline ${mine ? 'text-white/70' : 'text-slate-400'}`} onClick={() => setConfirmDeleteId(m.id)}>
+                      <button type="button" className="text-[11px] text-night/90 underline" onClick={() => setConfirmDeleteId(m.id)}>
                         Borrar
                       </button>
                     )}
@@ -156,11 +162,11 @@ export default function SessionChat({
         <div ref={bottomRef} />
       </div>
 
-      {err && <p className="bg-white px-4 pb-1 text-sm text-red-600">{err}</p>}
+      {err && <p className="bg-base-100 px-4 pb-1 text-sm text-error">{err}</p>}
 
       {/* Escribir: solo participantes confirmados (o el anfitrión). */}
       {isParticipant ? (
-        <form onSubmit={send} className="flex gap-2 border-t border-slate-100 bg-white p-3">
+        <form onSubmit={send} className="flex gap-2 border-t border-base-300 bg-base-100 p-3">
           <input
             className={inputCls}
             value={draft}
@@ -169,12 +175,12 @@ export default function SessionChat({
             maxLength={500}
             aria-label="Mensaje del chat de la sesión"
           />
-          <Btn type="submit" variant="coral" disabled={sending || !draft.trim()}>
+          <PulsoBtn type="submit" variant="coral" disabled={sending || !draft.trim()}>
             {sending ? '…' : 'Enviar'}
-          </Btn>
+          </PulsoBtn>
         </form>
       ) : (
-        <p className="border-t border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+        <p className="border-t border-base-300 bg-warning/15 px-4 py-3 text-sm text-base-content">
           🔒 Solo los participantes confirmados pueden escribir en este chat. Apúntate a la sesión para participar.
         </p>
       )}

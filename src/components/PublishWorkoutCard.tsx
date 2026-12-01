@@ -5,7 +5,7 @@
 // historial). El botón cambia de texto según la visibilidad.
 import { useState } from 'react'
 import type { Workout } from '../lib/types'
-import { Btn, Card, inputCls } from './ui'
+import { PulsoBtn, PulsoCard, inputCls } from './ui'
 import WorkoutPostCard from './WorkoutPostCard'
 
 export type PublishVisibility = 'comunidad' | 'solo'
@@ -18,7 +18,7 @@ export default function PublishWorkoutCard({ workout, onPublish, onClose }: {
   const [note, setNote] = useState('')
   const [visibility, setVisibility] = useState<PublishVisibility>('comunidad')
   return (
-    <Card>
+    <PulsoCard>
       <p className="text-lg font-black text-base-content">Tu recorrido</p>
       <WorkoutPostCard
         sport={workout.sport}
@@ -49,19 +49,19 @@ export default function PublishWorkoutCard({ workout, onPublish, onClose }: {
           </button>
         ))}
       </div>
-      <Btn
+      <PulsoBtn
         variant="coral"
         className="mt-3 w-full"
         onClick={() => onPublish(note, visibility)}
       >
         {visibility === 'comunidad' ? 'Publicar recorrido' : 'Guardar solo para mí'}
-      </Btn>
+      </PulsoBtn>
       <button type="button" className="mt-2 w-full py-1 text-sm font-bold text-base-content/70 underline" onClick={onClose}>
         Ahora no
       </button>
       {visibility === 'solo' && (
         <p className="mt-1 text-center text-xs text-base-content/70">Queda guardado en tu historial, nadie más lo ve.</p>
       )}
-    </Card>
+    </PulsoCard>
   )
 }

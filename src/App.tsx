@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState, type ComponentType } from 're
 import Logo from './components/Logo'
 import Auth from './components/Auth'
 import Challenges from './components/Challenges'
-import Community from './components/Community'
 import Home from './components/Home'
 import ProfileTab from './components/ProfileTab'
 import Search from './components/Search'
@@ -21,8 +20,10 @@ import { registerBackButton, type BackAction, type BackNavState } from './lib/ba
 import type { TrainActivity, TrainBackHandle } from './components/Train'
 import type { SearchBackHandle } from './components/Search'
 import type { SessionsBackHandle } from './components/SessionsTab'
+import type { RoutesBackHandle } from './components/RoutesTab'
 import AdminPanel from './components/AdminPanel'
 import Businesses from './components/Businesses'
+import { AlertBanner, Avatar, PulsoBtn, PulsoCard, Segmented } from './components/ui'
 import { IconCompass, IconHome, IconUser, IconUsers } from './components/icons'
 import UpdatePrompt from './components/UpdatePrompt'
 import GuestGate from './components/GuestGate'
@@ -87,7 +88,18 @@ export default function App() {
   // App los lee en cada pulsación de atrás (vía navRef).
   const trainBackRef = useRef<TrainBackHandle | null>(null)
   const searchBackRef = useRef<SearchBackHandle | null>(null)
+  // Fase 2 (D3): el feed vive en Inicio, así que su hoja de perfil
+  // (CommunityFeed) registra aquí su cierre, con el mismo patrón ref
+  // y la misma posición en el orden que la de Buscar.
+  const feedBackRef = useRef<SearchBackHandle | null>(null)
+  // Fase 5 (N8): la vista previa «Ver como me ven» de Perfil
+  // registra aquí su cierre, mismo patrón y misma posición.
+  const profileBackRef = useRef<SearchBackHandle | null>(null)
   const sessionsBackRef = useRef<SessionsBackHandle | null>(null)
+  // Fase 3: el mapa inmersivo de Rutas tiene su propio ref (mismo
+  // patrón que Sesiones); solo una de las dos pestañas está montada
+  // a la vez, así que 'close-map' prueba Rutas y luego Sesiones.
+  const routesBackRef = useRef<RoutesBackHandle | null>(null)
   // La música empieza siempre recogida en mini-barra; solo se expande
   // cuando Luis la abre desde Entrenar. Al cambiar de pestaña se
   // recoge sola (ver MusicPlayer: compact la recoge).
@@ -115,19 +127,21 @@ export default function App() {
   // Botón flotante "+ Crear" de Sesiones: cada toque suma 1 y
   // SessionsTab abre el formulario.
   const [createSignal, setCreateSignal] = useState(0)
-  // Mapa inmersivo de Sesiones: SessionsTab avisa cuando la vista de
-  // mapa a pantalla completa está abierta, para esconder el FAB "+"
+  // Mapa inmersivo: SessionsTab o RoutesTab avisan cuando su vista
+  // de mapa a pantalla completa está abierta, para esconder el FAB "+"
   // (el contenedor inmersivo lo taparía; crear se hace desde su
-  // pastilla flotante). El encabezado y la navegación no se tocan: el
-  // contenedor inmersivo es fixed y los tapa solo mientras está abierto.
+  // pastilla flotante) y el encabezado, y subir el dock de música a
+  // z-40. El encabezado y la navegación no se tocan: el contenedor
+  // inmersivo es fixed y los tapa solo mientras está abierto.
   const [mapImmersive, setMapImmersive] = useState(false)
   // Sub-vistas dentro de cada pestaña (sin crear más pestañas):
-  // Comunidad: sesiones (principal), publicaciones y buscar.
+  // Comunidad: sesiones (principal) y buscar — Fase 2, D3: el feed
+  // vive en Inicio y la sub-vista «Publicaciones» desaparece.
   // Explorar: rutas con mapa (principal), negocios y coaches.
   // Perfil: perfil o administración (solo admin). Al entrar a una
   // pestaña se vuelve a su vista principal, como antes hacía Más
   // con su menú.
-  const [comunidadView, setComunidadView] = useState<'sesiones' | 'feed' | 'buscar'>('sesiones')
+  const [comunidadView, setComunidadView] = useState<'sesiones' | 'buscar'>('sesiones')
   const [explorarView, setExplorarView] = useState<'rutas' | 'negocios' | 'coaches'>('rutas')
   const [perfilView, setPerfilView] = useState<'perfil' | 'admin'>('perfil')
   function goTab(t: Tab) {
@@ -138,8 +152,8 @@ export default function App() {
   }
   // Botón atrás nativo de Android (T3, spec §2.B): un solo listener
   // de Capacitor App, solo en nativo, con el orden de
-  // `src/lib/backButton.ts` (hoja de música → mapa inmersivo →
-  // sub-vista → Inicio → salir). El listener se registra una vez y
+  // `src/lib/backButton.ts` (hoja de música → hoja abierta → mapa
+  // inmersivo → update → sub-vista → Inicio → salir). El listener se registra una vez y
   // lee el estado ACTUAL en cada pulsación desde `navRef` (que se
   // actualiza tras cada render): si leyera el estado del montaje,
   // atrás respondería con datos viejos. `handleBackAction` solo usa
@@ -156,13 +170,22 @@ export default function App() {
       case 'collapse-music':
         setMusicExpanded(false)
         break
+      case 'close-session-chat':
+        // Fase 3 (spec §3.4): la hoja de chat se cierra con atrás
+        // antes que el mapa y antes de volver a la lista; Luis se
+        // queda en la lista de sesiones, sin remontar nada.
+        sessionsBackRef.current?.closeChat()
+        break
       case 'close-map':
         // Cierre dirigido (T3.1): volver la vista a 'lista' sin
         // remontar, así se conservan el borrador de crear, el chat
         // abierto, los filtros y la caché de RSVP. Solo si el ref
         // no está registrado (no debería pasar con el mapa abierto)
-        // se remonta como respaldo.
-        if (sessionsBackRef.current) sessionsBackRef.current.closeMap()
+        // se remonta como respaldo. Fase 3: el mapa inmersivo de
+        // Rutas cierra igual (su ref va primero; solo una pestaña
+        // está montada a la vez).
+        if (routesBackRef.current) routesBackRef.current.closeMap()
+        else if (sessionsBackRef.current) sessionsBackRef.current.closeMap()
         else setSessionsKey((n) => n + 1)
         break
       case 'dismiss-update':
@@ -194,9 +217,17 @@ export default function App() {
         trainBackRef.current?.closeSubview()
         break
       case 'close-search-profile':
-        // Cierra el perfil sin desmontar Search: Luis se queda en
-        // Buscar con sus filtros intactos.
+        // Cierra el perfil sin desmontar nada: Luis se queda en
+        // Buscar con sus filtros intactos, o en el feed de Inicio
+        // con su scroll intacto (Fase 2, D3: la misma hoja
+        // PublicProfile en los dos sitios, misma posición en el
+        // orden — hoja abierta —, spec §3.4), o en Perfil con su
+        // formulario intacto (Fase 5, N8: «Ver como me ven»).
+        // Solo uno de los tres refs puede estar abierto a la vez
+        // (pestañas excluyentes).
         searchBackRef.current?.closeSubview()
+        feedBackRef.current?.closeSubview()
+        profileBackRef.current?.closeSubview()
         break
       case 'leave-train':
         // Remontar Train SOLO con grabación GPS activa, para
@@ -223,7 +254,8 @@ export default function App() {
     musicExpanded: false, mapImmersive: false, updateOpen: false,
     guestGate: false, showTutorial: false, showPermissions: false,
     perfilView: 'perfil', trainSubviewOpen: false,
-    searchProfileOpen: false, tab: 'inicio', gpsActive: false,
+    searchProfileOpen: false, sessionChatOpen: false,
+    tab: 'inicio', gpsActive: false,
   })
   useEffect(() => {
     navRef.current = {
@@ -234,7 +266,13 @@ export default function App() {
       // corren antes que este, así que el valor está al día).
       updateOpen: updateInfo !== null && !updateDismissed,
       trainSubviewOpen: trainBackRef.current?.hasSubview === true,
-      searchProfileOpen: searchBackRef.current?.hasSubview === true,
+      // Hoja de perfil abierta: desde Buscar, desde el feed de
+      // Inicio (Fase 2, D3) o desde «Ver como me ven» en Perfil
+      // (Fase 5, N8); misma hoja, misma posición en el orden.
+      searchProfileOpen: searchBackRef.current?.hasSubview === true || feedBackRef.current?.hasSubview === true || profileBackRef.current?.hasSubview === true,
+      // Hoja de chat de sesión abierta (Fase 3, spec §3.4): se
+      // cierra con atrás antes que el mapa inmersivo.
+      sessionChatOpen: sessionsBackRef.current?.hasChat === true,
       gpsActive: activity.gps?.active === true,
     }
   })
@@ -426,27 +464,24 @@ export default function App() {
   // Aviso de versión nueva: toca Actualizar y la app recarga con el
   // ajuste nuevo, sin borrar caché ni datos. Se muestra también en
   // la pantalla de acceso, para que el aviso no dependa de entrar.
+  // Fase 1: banner de update como `alert` de DaisyUI (AlertBanner).
   const updateBanner = updateAvailable ? (
-    <div className="mx-auto mt-3 max-w-2xl px-4">
-      <div className="flex items-center justify-between gap-3 rounded-3xl bg-night p-3 text-white shadow-md">
-        <p className="text-sm font-semibold">✨ Hay una versión nueva de PULSO</p>
-        <button
-          onClick={() => window.__pulsoApplyUpdate?.()}
-          className="shrink-0 rounded-full bg-pulso px-4 py-2 text-sm font-black text-night"
-        >
-          Actualizar
-        </button>
-      </div>
-    </div>
+    <AlertBanner variant="info" action={(
+      <PulsoBtn variant="coral" size="sm" onClick={() => window.__pulsoApplyUpdate?.()}>
+        Actualizar
+      </PulsoBtn>
+    )}>
+      ✨ Hay una versión nueva de PULSO
+    </AlertBanner>
   ) : null
 
   if (loading) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-[#FFF9F0]">
+      <div data-theme="pulso" className="flex min-h-dvh items-center justify-center bg-base-100">
         <div className="text-center">
           <Logo size={72} withWordmark />
-          <p className="mt-3 text-lg font-black text-night">Cargando PULSO…</p>
-          {slowLoad && <p className="mt-2 px-6 text-sm text-slate-500">Tardando… si no tienes internet, la app entra en modo offline con tus datos guardados.</p>}
+          <p className="mt-3 text-lg font-black text-base-content">Cargando PULSO…</p>
+          {slowLoad && <p className="mt-2 px-6 text-sm text-base-content/60">Tardando… si no tienes internet, la app entra en modo offline con tus datos guardados.</p>}
         </div>
       </div>
     )
@@ -456,7 +491,7 @@ export default function App() {
   // solo lectura GUEST_PROFILE); sin usuario y sin invitado, acceso.
   if (!profile) {
     return (
-      <div className="min-h-dvh bg-night-50 font-sans text-slate-800">
+      <div data-theme="pulso" className="min-h-dvh bg-base-100 font-sans text-base-content">
         {updateBanner}
         <Auth onDone={() => { setLoading(true); loadAll() }} onGuest={goGuest} initialView={authView} />
       </div>
@@ -464,15 +499,20 @@ export default function App() {
   }
   if (!user && !guest) {
     return (
-      <div className="min-h-dvh bg-night-50 font-sans text-slate-800">
+      <div data-theme="pulso" className="min-h-dvh bg-base-100 font-sans text-base-content">
         {updateBanner}
         <Auth onDone={() => { setLoading(true); loadAll() }} onGuest={goGuest} initialView={authView} />
       </div>
     )
   }
 
+  // Fase 1: data-theme="pulso" en la raíz (D1 marfil en toda la app).
+  // GUARDA ANTI-FUGA: el interruptor Claro/Oscuro sigue actuando SOLO
+  // sobre el contenedor de Train (su propio data-theme), nunca sobre
+  // esta raíz ni sobre document: si tocara la raíz, el oscuro se
+  // fugaría a toda la app (mismo patrón del bug T2.2).
   return (
-    <div className="min-h-dvh bg-night-50 font-sans text-slate-800">
+    <div data-theme="pulso" className="min-h-dvh bg-base-100 font-sans text-base-content">
       {/* Encabezado claro (paleta cálida 2026-11-18): logo PULSO, avatar.
           Sin campana: el punto rojo era falso (se prendía con cualquier
           publicación, no con algo nuevo para ti). */}
@@ -481,27 +521,24 @@ export default function App() {
           por encima del mapa. La pastilla flotante del mapa (← Lista
           + título + Crear) ya cubre esa navegación. */}
       {!mapImmersive && (
-      <header className="pulso-header sticky top-0 z-10 border-b border-[#F2DCC6] bg-[#FFF9F0]/95 px-4 pb-3 text-night shadow-sm">
+      <header className="pulso-header sticky top-0 z-10 border-b border-base-300 bg-base-100/95 px-4 pb-3 text-base-content shadow-sm">
         <div className="mx-auto flex max-w-2xl items-center justify-between">
           <div className="flex items-center gap-2">
             <Logo size={36} />
             <div>
               <p className="text-lg font-black leading-none tracking-wide">PULSO</p>
-              <p className="text-[11px] text-slate-500">Entrena con pulso · {profile.zone}</p>
+              <p className="text-[11px] text-base-content/60">Entrena con pulso · {profile.zone}</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <span className="hidden rounded-full bg-night-100 px-2.5 py-1 text-[11px] font-bold text-night sm:block">
+            <span className="hidden rounded-full bg-base-200 px-2.5 py-1 text-[11px] font-bold text-base-content sm:block">
               {!online ? '● Sin internet' : guest ? '● Explorando' : mode === 'supabase' ? '● En línea' : '● Modo local'}
             </span>
             {guest ? (
-              <button onClick={goCreateAccount} className="rounded-full bg-pulso px-3 py-2 text-xs font-black text-night shadow">
-                Crear cuenta
-              </button>
+              <PulsoBtn variant="coral" size="sm" onClick={goCreateAccount}>Crear cuenta</PulsoBtn>
             ) : (
-              <button onClick={() => goTab('perfil')} aria-label="Mi perfil"
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-pulso text-base font-black text-night">
-                {profile.name.slice(0, 1).toUpperCase()}
+              <button onClick={() => goTab('perfil')} aria-label="Mi perfil" className="pulso-press rounded-full">
+                <Avatar name={profile.name} size={36} />
               </button>
             )}
           </div>
@@ -512,75 +549,72 @@ export default function App() {
       {/* Aviso de modo invitado: visible en todas las pantallas,
           con el botón para crear cuenta siempre a la mano. */}
       {guest && (
-        <div className="mx-auto mt-3 max-w-2xl px-4">
-          <div className="flex items-center justify-between gap-3 rounded-3xl bg-pulso/15 p-3 text-sm shadow-md">
-            <p className="font-semibold text-night">👀 Estás explorando sin cuenta</p>
-            <button onClick={goCreateAccount} className="shrink-0 rounded-full bg-pulso px-4 py-2 text-sm font-black text-night">
-              Crear cuenta
-            </button>
-          </div>
-        </div>
+        <AlertBanner variant="info" action={(
+          <PulsoBtn variant="coral" size="sm" onClick={goCreateAccount}>Crear cuenta</PulsoBtn>
+        )}>
+          👀 Estás explorando sin cuenta
+        </AlertBanner>
       )}
 
       {/* Aviso offline: la app sigue funcionando con lo guardado en el
           teléfono. GPS y música local no necesitan internet; YouTube sí. */}
       {updateBanner}
       {loadError && (
-        <div className="mx-auto mt-3 max-w-2xl px-4">
-          <div className="flex items-center justify-between gap-3 rounded-3xl bg-red-50 p-3 text-sm shadow-md">
-            <p className="font-semibold text-red-700">⚠️ No se pudieron cargar tus datos: {loadError}</p>
-            <button
-              onClick={() => { setLoading(true); loadAll() }}
-              className="shrink-0 rounded-full bg-pulso px-4 py-2 text-sm font-black text-night"
-            >
-              Reintentar
-            </button>
-          </div>
-        </div>
+        <AlertBanner variant="error" action={(
+          <PulsoBtn variant="coral" size="sm" onClick={() => { setLoading(true); loadAll() }}>
+            Reintentar
+          </PulsoBtn>
+        )}>
+          ⚠️ No se pudieron cargar tus datos: {loadError}
+        </AlertBanner>
       )}
       {!online && (
-        <div className="mx-auto mt-3 max-w-2xl px-4">
-          <p className="rounded-3xl bg-amber-100 p-3 text-center text-sm font-semibold text-amber-900 shadow-md">
-            📶 Sin internet — modo offline. Puedes entrenar con GPS y música local; todo se guarda en el teléfono
-            {pending > 0 ? ` y se sube cuando vuelva internet (${pending} por subir).` : ' y se sube cuando vuelva internet.'}
-          </p>
-        </div>
+        <AlertBanner variant="warning">
+          📶 Sin internet — modo offline. Puedes entrenar con GPS y música local; todo se guarda en el teléfono
+          {pending > 0 ? ` y se sube cuando vuelva internet (${pending} por subir).` : ' y se sube cuando vuelva internet.'}
+        </AlertBanner>
       )}
       {online && pending > 0 && (
-        <div className="mx-auto mt-3 max-w-2xl px-4">
-          <p className="rounded-3xl bg-teal/10 p-3 text-center text-sm font-semibold text-teal-dark shadow-md">
-            ⏫ Sincronizando tus entrenamientos guardados sin internet ({pending} por subir)…
-          </p>
-        </div>
+        <AlertBanner variant="info">
+          ⏫ Sincronizando tus entrenamientos guardados sin internet ({pending} por subir)…
+        </AlertBanner>
       )}
 
       <main className={`mx-auto max-w-2xl px-4 pt-4 ${activity.gps?.active ? 'pulso-main-gps' : 'pulso-main'}`}>
         {tab === 'inicio' && (
           <div className="pulso-tab-in space-y-4">
-            <Home profile={profile} sessions={sessions} workouts={workouts} onGoSessions={() => goTab('comunidad')} onGoTrain={() => goTab('entrenar')} />
+            <Home profile={profile} sessions={sessions} workouts={workouts} posts={posts} onRefresh={loadAll} guest={guest} onNeedAccount={() => setGuestGate(true)} onGoSessions={() => goTab('comunidad')} onGoTrain={() => goTab('entrenar')} backButtonRef={feedBackRef} gpsActive={activity.gps?.active === true} />
             <Challenges workouts={workouts} challenges={challenges} businesses={businesses} />
           </div>
         )}
         {tab === 'comunidad' && (
           <div className="pulso-tab-in">
-            <div className="mb-3 flex gap-2">
-              <button onClick={() => setComunidadView('sesiones')} className={`pulso-press flex-1 rounded-full py-2 text-sm font-bold ${comunidadView === 'sesiones' ? 'bg-night text-white shadow-md' : 'bg-white text-slate-600 shadow-sm'}`}>Sesiones</button>
-              <button onClick={() => setComunidadView('feed')} className={`pulso-press flex-1 rounded-full py-2 text-sm font-bold ${comunidadView === 'feed' ? 'bg-night text-white shadow-md' : 'bg-white text-slate-600 shadow-sm'}`}>Publicaciones</button>
-              <button onClick={() => setComunidadView('buscar')} className={`pulso-press flex-1 rounded-full py-2 text-sm font-bold ${comunidadView === 'buscar' ? 'bg-night text-white shadow-md' : 'bg-white text-slate-600 shadow-sm'}`}>Buscar</button>
-            </div>
+            <Segmented
+              className="mb-3"
+              value={comunidadView}
+              onChange={setComunidadView}
+              options={[
+                { id: 'sesiones', label: 'Sesiones' },
+                { id: 'buscar', label: 'Buscar' },
+              ]}
+            />
             {comunidadView === 'sesiones' && <SessionsTab key={sessionsKey} profile={profile} sessions={sessions} onRefresh={loadAll} createSignal={createSignal} guest={guest} onNeedAccount={() => setGuestGate(true)} gpsActive={activity.gps?.active === true} onMapImmersiveChange={setMapImmersive} backButtonRef={sessionsBackRef} />}
-            {comunidadView === 'feed' && <Community profile={profile} posts={posts} workouts={workouts} businesses={businesses} onRefresh={loadAll} guest={guest} onNeedAccount={() => setGuestGate(true)} />}
-            {comunidadView === 'buscar' && <Search profiles={profiles} meId={user?.id ?? ''} posts={posts} backButtonRef={searchBackRef} />}
+            {comunidadView === 'buscar' && <Search profiles={profiles} meId={user?.id ?? ''} posts={posts} backButtonRef={searchBackRef} gpsActive={activity.gps?.active === true} />}
           </div>
         )}
         {tab === 'explorar' && (
           <div className="pulso-tab-in">
-            <div className="mb-3 flex gap-2">
-              <button onClick={() => setExplorarView('rutas')} className={`pulso-press flex-1 rounded-full py-2 text-sm font-bold ${explorarView === 'rutas' ? 'bg-night text-white shadow-md' : 'bg-white text-slate-600 shadow-sm'}`}>Rutas</button>
-              <button onClick={() => setExplorarView('negocios')} className={`pulso-press flex-1 rounded-full py-2 text-sm font-bold ${explorarView === 'negocios' ? 'bg-night text-white shadow-md' : 'bg-white text-slate-600 shadow-sm'}`}>Negocios</button>
-              <button onClick={() => setExplorarView('coaches')} className={`pulso-press flex-1 rounded-full py-2 text-sm font-bold ${explorarView === 'coaches' ? 'bg-night text-white shadow-md' : 'bg-white text-slate-600 shadow-sm'}`}>Coaches</button>
-            </div>
-            {explorarView === 'rutas' && <RoutesTab profile={profile} onRunRoute={(r) => { setGuideRoute(r); goTab('entrenar') }} />}
+            <Segmented
+              className="mb-3"
+              value={explorarView}
+              onChange={setExplorarView}
+              options={[
+                { id: 'rutas', label: 'Rutas' },
+                { id: 'negocios', label: 'Negocios' },
+                { id: 'coaches', label: 'Coaches' },
+              ]}
+            />
+            {explorarView === 'rutas' && <RoutesTab profile={profile} onRunRoute={(r) => { setGuideRoute(r); goTab('entrenar') }} onMapImmersiveChange={setMapImmersive} backButtonRef={routesBackRef} gpsActive={activity.gps?.active === true} />}
             {explorarView === 'negocios' && <Businesses businesses={businesses} />}
             {explorarView === 'coaches' && <CoachPanel profile={profile} onCreateSession={() => { setCreateSignal((n) => n + 1); goTab('comunidad') }} />}
           </div>
@@ -595,23 +629,23 @@ export default function App() {
         {guest ? (
           tab === 'entrenar' ? (
             <div className="space-y-4">
-              <h2 className="text-2xl font-black text-teal-dark">Entrenar</h2>
-              <div className="rounded-3xl bg-white p-5 text-center shadow-md">
+              <h2 className="text-2xl font-black text-pulso-dark">Entrenar</h2>
+              <PulsoCard className="p-5 text-center">
                 <p className="text-4xl">🏃</p>
                 <p className="mt-2 text-lg font-black text-night">Grabar con GPS necesita cuenta</p>
-                <p className="mt-1 text-sm leading-relaxed text-slate-600">
+                <p className="mt-1 text-sm leading-relaxed text-base-content/70">
                   Para grabar tu ruta, guardar entrenamientos y contar pasos, crea tu cuenta gratis.
                   Mientras, puedes ver las sesiones y las rutas recomendadas sin cuenta.
                 </p>
                 <div className="mt-4 space-y-2">
-                  <button onClick={goCreateAccount} className="w-full rounded-2xl bg-pulso py-3 text-base font-black text-night">
+                  <PulsoBtn variant="coral" className="w-full" onClick={goCreateAccount}>
                     Crear mi cuenta gratis
-                  </button>
-                  <button onClick={() => goTab('comunidad')} className="w-full py-2 text-sm font-bold text-teal-dark underline">
+                  </PulsoBtn>
+                  <button onClick={() => goTab('comunidad')} className="w-full py-2 text-sm font-bold text-base-content underline">
                     Ver sesiones
                   </button>
                 </div>
-              </div>
+              </PulsoCard>
             </div>
           ) : null
         ) : (
@@ -623,25 +657,25 @@ export default function App() {
           <div className="pulso-tab-in">
             {perfilView === 'admin' && admin && user ? (
               <>
-                <button onClick={() => setPerfilView('perfil')} className="mb-3 text-sm font-bold text-pulso-dark">← Perfil</button>
+                <button onClick={() => setPerfilView('perfil')} className="mb-3 text-sm font-bold text-base-content">← Perfil</button>
                 <AdminPanel profiles={profiles} sessions={sessions} posts={posts} businesses={businesses} allWorkouts={allWorkouts} dbAdmin={profile.is_admin === true} onRefresh={loadAll} adminUser={user} adminProfile={profile} currentUserId={user.id} />
               </>
             ) : !user ? (
               <div className="space-y-4">
-                <h2 className="text-2xl font-black text-teal-dark">Perfil</h2>
-                <div className="rounded-3xl bg-white p-5 text-center shadow-md">
+                <h2 className="text-2xl font-black text-pulso-dark">Perfil</h2>
+                <PulsoCard className="p-5 text-center">
                   <p className="text-4xl">👤</p>
                   <p className="mt-2 text-lg font-black text-night">Tu perfil necesita cuenta</p>
-                  <p className="mt-1 text-sm leading-relaxed text-slate-600">
+                  <p className="mt-1 text-sm leading-relaxed text-base-content/70">
                     Crea tu cuenta gratis para ver tus datos, tus deportes y tus publicaciones.
                   </p>
-                  <button onClick={goCreateAccount} className="mt-4 w-full rounded-2xl bg-pulso py-3 text-base font-black text-night">
+                  <PulsoBtn variant="coral" className="mt-4 w-full" onClick={goCreateAccount}>
                     Crear mi cuenta gratis
-                  </button>
-                </div>
+                  </PulsoBtn>
+                </PulsoCard>
               </div>
             ) : (
-              <ProfileTab user={user} profile={profile} posts={posts} onRefresh={loadAll} onSignOut={() => { setUser(null); setProfile(null) }} onShowTutorial={() => setShowTutorial(true)} onShowPermissions={() => setShowPermissions(true)} onGoAdmin={() => setPerfilView('admin')} />
+              <ProfileTab user={user} profile={profile} posts={posts} workouts={workouts} onRefresh={loadAll} onSignOut={() => { setUser(null); setProfile(null) }} onShowTutorial={() => setShowTutorial(true)} onShowPermissions={() => setShowPermissions(true)} onGoAdmin={() => setPerfilView('admin')} gpsActive={activity.gps?.active === true} backButtonRef={profileBackRef} />
             )}
           </div>
         )}
@@ -703,12 +737,17 @@ export default function App() {
         </button>
       )}
 
-      <nav className="pulso-nav fixed bottom-0 left-0 right-0 border-t border-slate-100 bg-white shadow-[0_-4px_20px_rgba(10,27,46,0.08)]">
+      <nav className="pulso-nav fixed bottom-0 left-0 right-0 border-t border-base-300 bg-base-100 shadow-[0_-4px_20px_rgba(10,27,46,0.08)]">
         <div className="mx-auto flex h-full max-w-2xl">
           {NAV_TABS.map((t) => {
             const Icon = t.icon
+            // Fase 5 (6f): la etiqueta activa pasa a
+            // text-base-content (12,37:1 sobre marfil). El 4,0:1 de
+            // text-pulso-dark que dejó la Fase 1 (N1) no llega al
+            // 4,5:1 de texto normal; `primary` sigue solo para el
+            // indicador (text-primary era 2,94:1).
             return (
-              <button key={t.id} onClick={() => goTab(t.id)} className={`pulso-press flex h-full flex-1 flex-col items-center justify-center text-[11px] font-bold ${tab === t.id ? 'text-pulso-dark' : 'text-slate-400'}`}>
+              <button key={t.id} onClick={() => goTab(t.id)} className={`pulso-press flex h-full flex-1 flex-col items-center justify-center text-[11px] font-bold ${tab === t.id ? 'text-base-content' : 'text-base-content/50'}`}>
                 <span className="flex h-9 w-9 items-center justify-center leading-none">
                   <Icon className="h-6 w-6" />
                 </span>
@@ -716,7 +755,7 @@ export default function App() {
                 {/* El indicador ocupa siempre su sitio (transparente si
                     no es la pestaña activa): antes solo existía en la
                     activa y la altura de la navegación cambiaba. */}
-                <span className={`mt-1 h-1 w-6 rounded-full ${tab === t.id ? 'bg-pulso-dark' : 'bg-transparent'}`} />
+                <span className={`mt-1 h-1 w-6 rounded-full ${tab === t.id ? 'bg-primary' : 'bg-transparent'}`} />
               </button>
             )
           })}
@@ -738,6 +777,7 @@ export default function App() {
             setShowTutorial(false)
             setShowPermissions(true)
           }}
+          gpsActive={activity.gps?.active === true}
         />
       )}
       {showPermissions && (
@@ -746,19 +786,20 @@ export default function App() {
             markPermissionsFlowSeen()
             setShowPermissions(false)
           }}
+          gpsActive={activity.gps?.active === true}
         />
       )}
 
       {/* Aviso de actualización del APK: sale al abrir la app cuando
           hay versión nueva en version.json remoto. */}
       {updateInfo && !updateDismissed && (
-        <UpdatePrompt version={updateInfo} onLater={() => setUpdateDismissed(true)} />
+        <UpdatePrompt version={updateInfo} onLater={() => setUpdateDismissed(true)} gpsActive={activity.gps?.active === true} />
       )}
 
       {/* Hoja de "Crea tu cuenta gratis": sale en modo invitado al
           tocar apuntarse, crear, publicar o chatear. */}
       {guestGate && (
-        <GuestGate onCreateAccount={goCreateAccount} onClose={() => setGuestGate(false)} />
+        <GuestGate onCreateAccount={goCreateAccount} onClose={() => setGuestGate(false)} gpsActive={activity.gps?.active === true} />
       )}
     </div>
   )

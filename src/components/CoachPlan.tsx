@@ -9,7 +9,7 @@ import { COACH_GOALS, LEVELS, SPORTS } from '../lib/types'
 import { deletePlan, getPlan, logWorkout, savePlan, togglePlanTask } from '../lib/store'
 import { generatePlan, goalLabel } from '../lib/coach'
 import { formatDate } from '../lib/utils'
-import { Btn, Card, Empty, Field, Tag, selectCls } from './ui'
+import { PulsoBtn, PulsoCard, Empty, Field, Tag, selectCls } from './ui'
 
 export default function CoachPlan({ profile, workouts, onRefresh }: { profile: Profile; workouts: Workout[]; onRefresh: () => void }) {
   const mySport = profile.sports[0]
@@ -66,7 +66,7 @@ export default function CoachPlan({ profile, workouts, onRefresh }: { profile: P
   const doneCount = plan ? plan.tasks.filter((t) => t.done).length : 0
 
   return (
-    <Card>
+    <PulsoCard>
       <h3 className="text-lg font-bold text-base-content">🤖 Entrenador IA</h3>
       <p className="mt-1 text-sm text-base-content/70">
         Te arma un plan semanal por deporte, con tareas por día, metas y progresión según lo que ya entrenaste.
@@ -105,11 +105,11 @@ export default function CoachPlan({ profile, workouts, onRefresh }: { profile: P
               </select>
             </Field>
           </div>
-          {err && <p className="rounded-xl bg-red-50 p-2 text-sm text-red-700">{err}</p>}
-          {msg && <p className="rounded-xl bg-teal/10 p-2 text-sm text-base-content/70">{msg}</p>}
-          <Btn type="submit" variant="coral" className="w-full" disabled={saving}>
+          {err && <p role="alert" className="alert alert-error rounded-3xl text-sm shadow-md">{err}</p>}
+          {msg && <p role="alert" className="alert alert-success rounded-3xl text-sm shadow-md">{msg}</p>}
+          <PulsoBtn type="submit" variant="coral" className="w-full" disabled={saving}>
             {saving ? 'Armando tu plan…' : 'Armar mi plan semanal'}
-          </Btn>
+          </PulsoBtn>
           <p className="text-xs text-base-content/70">Es un plan de entrenamiento general, no médico. Si tienes una lesión o condición de salud, consúltalo con un profesional.</p>
         </form>
       ) : (
@@ -123,7 +123,7 @@ export default function CoachPlan({ profile, workouts, onRefresh }: { profile: P
               {plan.week_goal_km ? ` · ~${plan.week_goal_km} km` : ''}
             </span>
           </div>
-          <p className="rounded-xl bg-teal/10 p-3 text-sm text-base-content/70">{plan.adjustment}</p>
+          <p className="rounded-xl bg-base-200 p-3 text-sm text-base-content/70">{plan.adjustment}</p>
           <div className="h-2 overflow-hidden rounded-full bg-base-200">
             <div className="h-full bg-coral" style={{ width: `${plan.tasks.length ? (doneCount / plan.tasks.length) * 100 : 0}%` }} />
           </div>
@@ -131,7 +131,7 @@ export default function CoachPlan({ profile, workouts, onRefresh }: { profile: P
 
           <div className="space-y-2">
             {plan.tasks.map((t) => (
-              <div key={t.id} className={`rounded-xl border p-3 ${t.done ? 'border-teal bg-teal/5' : 'border-base-300 bg-base-100'}`}>
+              <div key={t.id} className={`rounded-xl border p-3 ${t.done ? 'border-primary/30 bg-primary/5' : 'border-base-300 bg-base-100'}`}>
                 <div className="flex items-start gap-2">
                   <input type="checkbox" className="mt-1 h-5 w-5 accent-teal-600" checked={t.done} onChange={() => toggle(t.id)} aria-label={`Marcar ${t.title} como hecha`} />
                   <div className="flex-1">
@@ -141,23 +141,23 @@ export default function CoachPlan({ profile, workouts, onRefresh }: { profile: P
                   </div>
                 </div>
                 {!t.done && (
-                  <Btn variant="ghost" className="mt-2 w-full" onClick={() => registerTask(t.id)}>
+                  <PulsoBtn variant="ghost" className="mt-2 w-full" onClick={() => registerTask(t.id)}>
                     ✓ Registrar como entrenamiento
-                  </Btn>
+                  </PulsoBtn>
                 )}
               </div>
             ))}
           </div>
 
-          {err && <p className="rounded-xl bg-red-50 p-2 text-sm text-red-700">{err}</p>}
-          {msg && <p className="rounded-xl bg-teal/10 p-2 text-sm text-base-content/70">{msg}</p>}
+          {err && <p role="alert" className="alert alert-error rounded-3xl text-sm shadow-md">{err}</p>}
+          {msg && <p role="alert" className="alert alert-success rounded-3xl text-sm shadow-md">{msg}</p>}
           <div className="flex gap-2">
-            <Btn variant="teal" className="flex-1" onClick={() => setPlan(null)}>Cambiar mi plan</Btn>
-            <Btn variant="ghost" onClick={async () => { await deletePlan(profile.id, plan.id); setPlan(null) }}>Borrar plan</Btn>
+            <PulsoBtn variant="teal" className="flex-1" onClick={() => setPlan(null)}>Cambiar mi plan</PulsoBtn>
+            <PulsoBtn variant="ghost" onClick={async () => { await deletePlan(profile.id, plan.id); setPlan(null) }}>Borrar plan</PulsoBtn>
           </div>
           {plan.tasks.length === 0 && <Empty text="Tu plan no tiene tareas." />}
         </div>
       )}
-    </Card>
+    </PulsoCard>
   )
 }

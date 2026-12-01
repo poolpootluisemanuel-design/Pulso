@@ -740,15 +740,15 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
     <div className={`pulso-map-immersive ${(status === 'recording' || status === 'paused') ? 'pulso-map-immersive-gps' : ''}`}>
       <div className="relative min-h-0 flex-1">
         {routeMap}
-        {/* Pastilla flotante: título + estado del GPS + acciones
-            de Train (interruptor de tema). Misma idea que la
-            pastilla de Sesiones → Mapa. */}
+        {/* Pastilla flotante: título + estado del GPS. Misma idea que
+            la pastilla de Sesiones → Mapa. Fase 1: el interruptor de
+            tema ya NO va aquí (estaba escondido); ahora vive en el
+            encabezado de la hoja inferior (ver `header` abajo). */}
         <div className="absolute left-2 right-2 z-20 flex items-start justify-between gap-2" style={{ top: 'calc(env(safe-area-inset-top, 0px) + 10px)' }}>
           <div className="flex items-center gap-2">
             <span className="rounded-full bg-base-100/95 px-3 py-2 text-sm font-black text-base-content shadow-lg">🏃 Entrenar</span>
             <span className={`badge ${gpsBadge.cls} gap-1.5 py-3 px-3 font-semibold shadow-lg`}>{gpsBadge.label}</span>
           </div>
-          {headerActions}
         </div>
       </div>
       <MapBottomSheet
@@ -760,9 +760,15 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
         onStateChange={setSheet}
         sheetClassName="bg-base-100"
         header={(
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="font-black text-base-content">Grabar con GPS</p>
-            <span className={`badge ${gpsBadge.cls} gap-1.5 font-semibold`}>{gpsBadge.label}</span>
+            <div className="flex items-center gap-2">
+              <span className={`badge ${gpsBadge.cls} gap-1.5 font-semibold`}>{gpsBadge.label}</span>
+              {/* Fase 1 (spec §4.2): el interruptor Claro/Oscuro de
+                  Train vive aquí, visible en el encabezado de la
+                  hoja, no en la pastilla del mapa. */}
+              {headerActions}
+            </div>
           </div>
         )}
       >
@@ -883,21 +889,23 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
               </label>
             </div>
           )}
-          {/* Estadísticas en vivo (maqueta: stats de DaisyUI). */}
+          {/* Estadísticas en vivo (maqueta: stats de DaisyUI). Fase 1:
+              tamaños normalizados a la escala tipográfica (spec §3.2):
+              etiquetas text-[11px], valores text-2xl. */}
           <div className="stats stats-horizontal w-full bg-base-200 shadow-xs">
             <div className="stat px-3 py-3 place-items-center text-center">
-              <div className="stat-title text-[0.68rem]">Tiempo</div>
-              <div className="stat-value text-[1.45rem] font-extrabold tabular-nums">{mm}:{ss}</div>
+              <div className="stat-title text-[11px] font-bold uppercase tracking-wider">Tiempo</div>
+              <div className="stat-value text-2xl font-extrabold tabular-nums">{mm}:{ss}</div>
               <div className="stat-desc">en movimiento</div>
             </div>
             <div className="stat px-3 py-3 place-items-center text-center">
-              <div className="stat-title text-[0.68rem]">Distancia</div>
-              <div className="stat-value text-[1.45rem] font-extrabold tabular-nums">{distanceKm.toFixed(2)}</div>
+              <div className="stat-title text-[11px] font-bold uppercase tracking-wider">Distancia</div>
+              <div className="stat-value text-2xl font-extrabold tabular-nums">{distanceKm.toFixed(2)}</div>
               <div className="stat-desc">km</div>
             </div>
             <div className="stat px-3 py-3 place-items-center text-center">
-              <div className="stat-title text-[0.68rem]">{sport === 'Ciclismo' ? 'Velocidad' : 'Ritmo'}</div>
-              <div className="stat-value text-[1.45rem] font-extrabold tabular-nums">{sport === 'Ciclismo' ? speedValue : paceValue}</div>
+              <div className="stat-title text-[11px] font-bold uppercase tracking-wider">{sport === 'Ciclismo' ? 'Velocidad' : 'Ritmo'}</div>
+              <div className="stat-value text-2xl font-extrabold tabular-nums">{sport === 'Ciclismo' ? speedValue : paceValue}</div>
               <div className="stat-desc">{sport === 'Ciclismo' ? 'km/h' : 'min/km'}</div>
             </div>
           </div>

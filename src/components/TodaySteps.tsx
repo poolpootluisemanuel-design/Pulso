@@ -5,7 +5,7 @@
 // (web o teléfono sin sensor ni Health Connect), lo dice claro en
 // vez de inventar un número.
 import { useEffect, useState } from 'react'
-import { Card } from './ui'
+import { PulsoCard } from './ui'
 import { getTodayStepsUnified, STEPS_DAILY_GOAL, type TodayStepsResult } from '../lib/todaySteps'
 
 const SOURCE_LABEL: Record<TodayStepsResult['source'], string> = {
@@ -46,7 +46,7 @@ export default function TodaySteps() {
   const dash = (pct / 100) * C
 
   return (
-    <Card className="!p-4">
+    <PulsoCard className="!p-4">
       <div className="flex items-center gap-4">
         <div className="relative h-16 w-16 shrink-0">
           <svg viewBox="0 0 64 64" className="h-16 w-16 -rotate-90">
@@ -59,24 +59,24 @@ export default function TodaySteps() {
           <span className="absolute inset-0 flex items-center justify-center text-lg">👣</span>
         </div>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-bold text-slate-500">Pasos hoy</p>
+          <p className="text-sm font-bold text-base-content/70">Pasos hoy</p>
           {steps === null ? (
             <>
-              <p className="text-3xl font-black text-night">—</p>
-              <p className="text-xs text-slate-500">
+              <p className="text-3xl font-black text-base-content">—</p>
+              <p className="text-xs text-base-content/70">
                 {result ? 'Este teléfono no tiene contador de pasos. En la app instalada de Android se cuentan solos.' : 'Leyendo tus pasos…'}
               </p>
             </>
           ) : (
             <>
-              <p className="text-3xl font-black text-night">{steps.toLocaleString('es-MX')}</p>
-              <p className="text-xs text-slate-500">
+              <p className="text-3xl font-black text-base-content">{steps.toLocaleString('es-MX')}</p>
+              <p className="text-xs text-base-content/70">
                 {pct}% de tu meta ({STEPS_DAILY_GOAL.toLocaleString('es-MX')}) · {SOURCE_LABEL[result?.source ?? 'ninguna']}
               </p>
             </>
           )}
         </div>
       </div>
-    </Card>
+    </PulsoCard>
   )
 }

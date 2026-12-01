@@ -11,7 +11,7 @@ import { logWorkout } from '../lib/store'
 import { paceMinKm } from '../lib/utils'
 import { parseWorkoutFile } from '../lib/importFile'
 import type { ParsedWorkout } from '../lib/importFile'
-import { Btn, Card, Field, inputCls, selectCls } from './ui'
+import { PulsoBtn, PulsoCard, Field, inputCls, selectCls } from './ui'
 
 function RouteMini({ route, h = 130 }: { route: { lat: number; lng: number }[]; h?: number }) {
   if (!route || route.length < 2) return <p className="py-4 text-center text-sm text-base-content/70">Este archivo no trae ruta GPS para dibujar.</p>
@@ -23,7 +23,7 @@ function RouteMini({ route, h = 130 }: { route: { lat: number; lng: number }[]; 
   const d = route.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(p.lng).toFixed(1)},${y(p.lat).toFixed(1)}`).join(' ')
   return (
     <svg viewBox={`0 0 ${w} ${h}`} className="w-full rounded-xl bg-base-200">
-      <path d={d} fill="none" stroke="#14B8A6" strokeWidth="3" strokeLinecap="round" />
+      <path d={d} fill="none" stroke="#D14D72" strokeWidth="3" strokeLinecap="round" />
       <circle cx={x(route[0].lng)} cy={y(route[0].lat)} r="5" fill="#22c55e" />
       <circle cx={x(route[route.length - 1].lng)} cy={y(route[route.length - 1].lat)} r="5" fill="#E63946" />
     </svg>
@@ -90,7 +90,7 @@ export default function ImportWorkout({ profile, workouts, onRefresh }: { profil
   }
 
   return (
-    <Card>
+    <PulsoCard>
       <h3 className="text-lg font-bold text-base-content">📥 Importar entrenamiento</h3>
       <p className="mb-3 text-sm text-base-content/70">
         Trae tus entrenamientos de Strava, Garmin o Google Fit sin empezar de cero.
@@ -110,15 +110,15 @@ export default function ImportWorkout({ profile, workouts, onRefresh }: { profil
         className="hidden"
         onChange={(e) => void onFile(e.target.files?.[0])}
       />
-      <Btn variant="ghost" className="w-full" onClick={() => inputRef.current?.click()}>
+      <PulsoBtn variant="ghost" className="w-full" onClick={() => inputRef.current?.click()}>
         Elegir archivo .gpx o .tcx
-      </Btn>
+      </PulsoBtn>
       {fileName && <p className="mt-2 text-center text-xs text-base-content/70">Archivo: {fileName}</p>}
-      {err && <p className="mt-2 rounded-xl bg-red-50 p-2 text-sm text-red-700">{err}</p>}
-      {msg && <p className="mt-2 rounded-xl bg-teal/10 p-2 text-sm text-base-content/70">{msg}</p>}
+      {err && <p role="alert" className="alert alert-error mt-2 rounded-3xl text-sm shadow-md">{err}</p>}
+      {msg && <p role="alert" className="alert alert-success mt-2 rounded-3xl text-sm shadow-md">{msg}</p>}
 
       {parsed && (
-        <div className="mt-3 space-y-3 rounded-2xl border border-teal/30 bg-teal/5 p-3">
+        <div className="mt-3 space-y-3 rounded-2xl border border-primary/30 bg-primary/5 p-3">
           <p className="font-bold text-base-content">Vista previa — revisa antes de guardar</p>
           <div className="grid grid-cols-3 gap-2 text-center">
             <div className="rounded-xl bg-base-100 p-2"><p className="text-lg font-black tabular-nums text-base-content">{parsed.distanceKm.toFixed(2)} km</p><p className="text-xs text-base-content/70">Distancia</p></div>
@@ -139,25 +139,25 @@ export default function ImportWorkout({ profile, workouts, onRefresh }: { profil
             <Field label="Fecha"><input className={inputCls} type="date" value={date} onChange={(e) => setDate(e.target.value)} required /></Field>
           </div>
           {duplicate && (
-            <p className="rounded-xl bg-amber-50 p-2 text-sm font-semibold text-amber-800">
+            <p role="alert" className="alert alert-warning rounded-3xl text-sm font-semibold shadow-md">
               ⚠️ Ya tienes un entrenamiento el {date} de ~{duplicate.distance_km} km en {duplicate.duration_min} min.
               Parece el mismo: si lo guardas, quedará duplicado.
             </p>
           )}
           <div className="flex gap-2">
-            <Btn variant="ghost" className="flex-1" onClick={() => { setParsed(null); setFileName('') }}>Cancelar</Btn>
+            <PulsoBtn variant="ghost" className="flex-1" onClick={() => { setParsed(null); setFileName('') }}>Cancelar</PulsoBtn>
             {duplicate ? (
-              <Btn variant="coral" className="flex-1" disabled={saving} onClick={() => void save(true)}>
+              <PulsoBtn variant="coral" className="flex-1" disabled={saving} onClick={() => void save(true)}>
                 {saving ? 'Guardando…' : 'Guardar de todos modos'}
-              </Btn>
+              </PulsoBtn>
             ) : (
-              <Btn variant="teal" className="flex-1" disabled={saving} onClick={() => void save()}>
+              <PulsoBtn variant="teal" className="flex-1" disabled={saving} onClick={() => void save()}>
                 {saving ? 'Guardando…' : 'Guardar en mi historial'}
-              </Btn>
+              </PulsoBtn>
             )}
           </div>
         </div>
       )}
-    </Card>
+    </PulsoCard>
   )
 }

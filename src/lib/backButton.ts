@@ -5,13 +5,25 @@
 // más externo:
 //
 //   1. Hoja del reproductor expandida → se recoge.
-//   2. Mapa inmersivo abierto → se cierra (se queda en Comunidad).
-//   3. Modal de actualización del APK → se descarta ("Después").
-//   4. Sub-vista abierta → se cierra: puerta de invitado, tutorial,
-//      permisos, panel de Administración, detalle/publicar de
-//      Entrenar o perfil abierto en Buscar.
-//   5. Pestaña distinta de Inicio → vuelve a Inicio.
-//   6. Ya en Inicio sin nada abierto → sale de la app.
+//   2. Hoja de chat de sesión abierta → se cierra (Fase 3, spec
+//      §3.4: hoja abierta antes que el mapa; Luis se queda en la
+//      lista de sesiones, sin remontar).
+//   3. Perfil abierto en Buscar, en el feed de Inicio o en la vista
+//      previa «Ver como me ven» de Perfil → se cierra (Fase 2/5,
+//      spec §3.4: hoja abierta antes que el mapa; Luis se queda en
+//      su lista/feed/perfil, sin remontar).
+//   4. Hoja de sistema abierta (GuestGate, tutorial, permisos) →
+//      se cierra (Fase 5, spec §3.4 enmendado: la hoja abierta,
+//      incl. sistema, cierra antes que el mapa; p. ej. un invitado
+//      pulsa «Me apunto» desde el mapa inmersivo y atrás cierra
+//      primero la hoja).
+//   5. Mapa inmersivo abierto → se cierra (se queda en Comunidad
+//      o en la lista de Rutas).
+//   6. Modal de actualización del APK → se descarta ("Después").
+//   7. Sub-vista abierta → se cierra: panel de Administración,
+//      detalle/publicar de Entrenar.
+//   8. Pestaña distinta de Inicio → vuelve a Inicio.
+//   9. Ya en Inicio sin nada abierto → sale de la app.
 //
 // Notas de diseño:
 //
@@ -41,7 +53,10 @@ export type BackTab = 'inicio' | 'comunidad' | 'explorar' | 'perfil' | 'entrenar
 export interface BackNavState {
   /** Hoja del reproductor expandida (App la posee). */
   musicExpanded: boolean
-  /** Mapa inmersivo de Sesiones abierto (avisa SessionsTab). */
+  /** Hoja de chat de sesión abierta (avisa SessionsTab, Fase 3). */
+  sessionChatOpen: boolean
+  /** Mapa inmersivo de Sesiones o de Rutas abierto (avisan
+   *  SessionsTab / RoutesTab). */
   mapImmersive: boolean
   /** Hoja "Crea tu cuenta gratis" en modo invitado. */
   guestGate: boolean
@@ -56,7 +71,9 @@ export interface BackNavState {
   /** Detalle de entrenamiento o tarjeta de publicar abiertos en
    *  Entrenar (avisa Train). */
   trainSubviewOpen: boolean
-  /** Perfil abierto en Comunidad → Buscar (avisa Search). */
+  /** Perfil abierto en Comunidad → Buscar, en el feed de Inicio o
+   *  en la vista previa «Ver como me ven» de Perfil (avisan Search /
+   *  CommunityFeed / ProfileTab). */
   searchProfileOpen: boolean
   /** Pestaña actual. */
   tab: BackTab
@@ -66,6 +83,9 @@ export interface BackNavState {
 
 export type BackAction =
   | { type: 'collapse-music' }
+  /** Cerrar la hoja de chat de sesión SIN desmontar SessionsTab:
+   *  Luis se queda en la lista de sesiones (Fase 3, spec §3.4). */
+  | { type: 'close-session-chat' }
   | { type: 'close-map' }
   /** Modal de actualización descartado: igual que "Después". */
   | { type: 'dismiss-update' }
@@ -93,20 +113,23 @@ export type BackAction =
   | { type: 'go-home' }
   | { type: 'exit' }
 
-/** Orden de la spec §2.B, como función pura. Las sub-pestañas de
- *  Comunidad (Sesiones / Publicaciones / Buscar) y Explorar (Rutas /
- *  Negocios / Coaches) NO son navegación apilada: no aparecen aquí,
- *  atrás va directo a Inicio. */
+/** Orden de la spec §3.4 enmendado (Fase 5), como función pura. La
+ *  hoja abierta —chat, perfil, sistema— cierra antes que el mapa;
+ *  el update queda después del mapa. Las sub-pestañas de Comunidad
+ *  (Sesiones / Publicaciones / Buscar) y Explorar (Rutas / Negocios
+ *  / Coaches) NO son navegación apilada: no aparecen aquí, atrás va
+ *  directo a Inicio. */
 export function decideBackAction(s: BackNavState): BackAction {
   if (s.musicExpanded) return { type: 'collapse-music' }
-  if (s.mapImmersive) return { type: 'close-map' }
-  if (s.updateOpen) return { type: 'dismiss-update' }
+  if (s.sessionChatOpen) return { type: 'close-session-chat' }
+  if (s.searchProfileOpen) return { type: 'close-search-profile' }
   if (s.guestGate) return { type: 'close-guest-gate' }
   if (s.showTutorial) return { type: 'close-tutorial' }
   if (s.showPermissions) return { type: 'close-permissions' }
+  if (s.mapImmersive) return { type: 'close-map' }
+  if (s.updateOpen) return { type: 'dismiss-update' }
   if (s.perfilView === 'admin') return { type: 'close-admin' }
   if (s.trainSubviewOpen) return { type: 'close-train-subview' }
-  if (s.searchProfileOpen) return { type: 'close-search-profile' }
   if (s.tab === 'entrenar') return { type: 'leave-train', gpsWasActive: s.gpsActive }
   if (s.tab !== 'inicio') return { type: 'go-home' }
   return { type: 'exit' }

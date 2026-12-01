@@ -1,11 +1,11 @@
-import type { Profile, SessionItem, Workout } from '../lib/types'
+import type { MutableRefObject } from 'react'
+import type { Post, Profile, SessionItem, Workout } from '../lib/types'
 import { formatDate, weekdayName } from '../lib/utils'
-import { Card, Empty, Tag } from './ui'
+import { Avatar, PulsoCard, Empty, SectionTitle, StatRow, Tag } from './ui'
 import TodaySteps from './TodaySteps'
+import { CommunityFeed } from './Community'
+import type { SearchBackHandle } from './Search'
 import { IconPlay } from './icons'
-
-// Foto libre (Unsplash, verificada 200): deporte / atletismo.
-const HERO_IMG = 'https://images.unsplash.com/photo-1461896836934-ffe607ba8211?w=1200&q=80&auto=format&fit=crop'
 
 const SPORT_EMOJI: Record<string, string> = {
   running: '🏃', correr: '🏃', caminata: '🚶', pádel: '🎾', padel: '🎾',
@@ -16,10 +16,26 @@ function sportEmoji(sport: string) {
   return SPORT_EMOJI[key] || '🏅'
 }
 
-export default function Home({ profile, sessions, workouts, onGoSessions, onGoTrain }: { profile: Profile; sessions: SessionItem[]; workouts: Workout[]; onGoSessions: () => void; onGoTrain: () => void }) {
+export default function Home({ profile, sessions, workouts, posts, onRefresh, guest = false, onNeedAccount, onGoSessions, onGoTrain, backButtonRef, gpsActive = false }: {
+  profile: Profile
+  sessions: SessionItem[]
+  workouts: Workout[]
+  /** Publicaciones de la comunidad: el feed de Inicio lee los mismos
+   *  posts que alimentaba Publicaciones (ya cargados por App). */
+  posts: Post[]
+  onRefresh: () => void
+  guest?: boolean
+  onNeedAccount?: () => void
+  onGoSessions: () => void
+  onGoTrain: () => void
+  /** Botón atrás (patrón ref de Search, spec §3.4): si hay un perfil
+   *  abierto desde el feed, atrás lo cierra antes de salir. */
+  backButtonRef?: MutableRefObject<SearchBackHandle | null>
+  /** Grabación GPS activa: la hoja PublicProfile del feed sube 52 px (Fase 5, 6b). */
+  gpsActive?: boolean
+}) {
   const today = new Date().toISOString().slice(0, 10)
   const upcoming = sessions.filter((s) => s.date >= today).slice(0, 3)
-  const next = upcoming[0]
   const week = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo']
   const todayIdx = (new Date().getDay() + 6) % 7
   const trainedDays = new Set(workouts.map((w) => (new Date(w.date + 'T12:00:00').getDay() + 6) % 7))
@@ -83,101 +99,49 @@ export default function Home({ profile, sessions, workouts, onGoSessions, onGoTr
 
   return (
     <div className="space-y-4">
-      {/* Saludo con avatar, como la app de Muse */}
+      {/* Saludo compacto con avatar (componente Avatar único). */}
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-xs font-bold uppercase tracking-wider text-pulso-dark">{profile.zone}</p>
-          <h2 className="truncate text-2xl font-black text-night">Hola, {profile.name} 👋</h2>
+          <p className="text-xs font-bold uppercase tracking-wider text-base-content/70">{profile.zone}</p>
+          <h2 className="truncate text-2xl font-black text-base-content">Hola, {profile.name} 👋</h2>
         </div>
-        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-pulso to-pulso-dark text-xl font-black text-white shadow-lg shadow-pulso/30">
-          {profile.name.slice(0, 1).toUpperCase()}
-        </div>
+        <Avatar name={profile.name} size={48} />
       </div>
 
-      {/* Hero compacto con la próxima sesión (120 px, antes 192): la foto
-          decorativa no es contenido del usuario y tapaba lo importante. */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-b from-night to-pulso-dark shadow-lg shadow-night/20">
-        <img src={HERO_IMG} alt="Deporte en equipo" className="h-[120px] w-full object-cover" onError={(e) => { e.currentTarget.style.opacity = '0' }} />
-        <div className="absolute inset-0 bg-gradient-to-t from-night via-night/45 to-transparent" />
-        <div className="absolute inset-x-0 bottom-0 p-4 text-white">
-          <span className="rounded-full bg-pulso px-3 py-1 text-xs font-black uppercase tracking-wider text-night">
-            {next ? `Tu próxima sesión · ${sportEmoji(next.sport)} ${next.sport}` : 'Tu próxima sesión'}
-          </span>
-          {next ? (
-            <>
-              <p className="mt-2 text-xl font-black leading-tight">{next.title}</p>
-              <p className="text-sm text-white/85">
-                {weekdayName(next.date)} {formatDate(next.date)} · {next.time} · {next.place}
-              </p>
-              <button onClick={onGoSessions} className="mt-2 rounded-full bg-white px-4 py-2 text-sm font-black text-night">
-                Ver sesiones →
-              </button>
-            </>
-          ) : (
-            <>
-              <p className="mt-2 text-xl font-black leading-tight">¿Con quién entrenas mañana?</p>
-              <p className="text-sm text-white/85">Crea tu primera sesión y encuentra compañero por nivel y zona.</p>
-              <button onClick={onGoSessions} className="mt-2 rounded-full bg-white px-4 py-2 text-sm font-black text-night">
-                Crear sesión →
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Entrenar: botón destacado. Ya no es pestaña, pero entrenar
-          sigue aquí, a un toque, con GPS, caminata, correr y ciclismo. */}
-      <button onClick={onGoTrain} className="pulso-press flex w-full items-center justify-center gap-2 rounded-3xl bg-pulso py-4 text-lg font-black text-night shadow-lg shadow-pulso/40">
-        <IconPlay className="h-6 w-6" /> Entrenar con GPS
-      </button>
-
-      {/* Pasos hoy (contador del sistema) + entrenamientos.
-          La racha ya NO vive aquí: solo en Retos. */}
-      <TodaySteps />
-      <Card className="!p-4">
-        <p className="text-sm font-bold text-slate-500">🏅 Entrenamientos</p>
-        <p className="text-3xl font-black text-night">{workouts.length}</p>
-        <p className="text-xs text-slate-500">Registrados en PULSO</p>
-      </Card>
-
-      {/* Tu semana */}
-      <Card>
-        <div className="mb-3 flex items-center justify-between">
-          <p className="font-black text-night">Tu semana</p>
-          <span className="rounded-full bg-teal/15 px-2.5 py-1 text-xs font-bold text-teal-dark">{trainedDays.size} días activos</span>
+      {/* Tu semana (antes dos tarjetas: «Tu semana» + «Esta semana»):
+          días activos, StatRow con distancia / duración /
+          entrenamientos (el número de la tarjeta «🏅 Entrenamientos»
+          vive aquí), gráfica de 12 semanas y mejores marcas. La
+          lógica y los datos no cambian. */}
+      <PulsoCard>
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <p className="font-black text-base-content">Tu semana</p>
+          <div className="flex flex-wrap justify-end gap-1.5">
+            <span className="rounded-full bg-base-200 px-2.5 py-1 text-xs font-bold text-base-content/70">{trainedDays.size} días activos</span>
+            <span className="rounded-full bg-base-200 px-2.5 py-1 text-xs font-bold text-base-content/70">Serie · {streakWeeks} {streakWeeks === 1 ? 'semana' : 'semanas'}</span>
+          </div>
         </div>
         <div className="flex justify-between">
           {week.map((d, i) => (
             <div key={d} className="text-center">
-              <div className={`flex h-9 w-9 items-center justify-center rounded-full text-xs font-black shadow-sm ${trainedDays.has(i) ? 'bg-pulso text-night' : i === todayIdx ? 'bg-night text-white ring-2 ring-pulso' : 'bg-night-100 text-slate-600'}`}>
+              <div className={`flex h-9 w-9 items-center justify-center rounded-full text-xs font-black shadow-sm ${trainedDays.has(i) ? 'bg-pulso text-night' : i === todayIdx ? 'bg-night text-white ring-2 ring-pulso' : 'bg-base-200 text-base-content/70'}`}>
                 {d.slice(0, 2).toUpperCase()}
               </div>
-              <p className="mt-1 text-[11px] font-semibold text-slate-500">{d.slice(0, 3)}</p>
+              <p className="mt-1 text-[11px] font-semibold text-base-content/60">{d.slice(0, 3)}</p>
             </div>
           ))}
         </div>
-      </Card>
-
-      {/* Esta semana (estilo Strava): distancia y duración, gráfica
-          de km de las últimas 12 semanas y mejores marcas. */}
-      <Card>
-        <div className="mb-3 flex items-center justify-between">
-          <p className="font-black text-night">Esta semana</p>
-          <span className="rounded-full bg-teal/15 px-2.5 py-1 text-xs font-bold text-teal-dark">Serie · {streakWeeks} {streakWeeks === 1 ? 'semana' : 'semanas'}</span>
-        </div>
-        <div className="flex gap-3">
-          <div className="flex-1">
-            <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Distancia</p>
-            <p className="text-2xl font-black text-night">{fmtKm(weekKm)}</p>
-          </div>
-          <div className="flex-1">
-            <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Duración</p>
-            <p className="text-2xl font-black text-night">{fmtDur(weekMin)}</p>
-          </div>
-        </div>
+        <StatRow
+          className="mt-3"
+          items={[
+            { label: 'Distancia', value: Math.round(weekKm * 10) / 10, unit: 'km' },
+            { label: 'Duración', value: fmtDur(weekMin) },
+            { label: 'Entrenamientos', value: workouts.length },
+          ]}
+        />
         {weekKmByWeek.some((v) => v > 0) ? (
           <>
-            <p className="mb-1 mt-4 text-xs font-bold uppercase tracking-wider text-slate-500">Últimas 12 semanas · km por semana</p>
+            <p className="mb-1 mt-4 text-xs font-bold uppercase tracking-wider text-base-content/70">Últimas 12 semanas · km por semana</p>
             <svg viewBox="0 0 400 130" className="h-auto w-full" role="img" aria-label="Kilómetros por semana, últimas 12 semanas">
               <line x1="20" y1="20" x2="20" y2="110" stroke="#e2e8f0" strokeWidth="1" />
               <line x1="20" y1="110" x2="380" y2="110" stroke="#e2e8f0" strokeWidth="1" />
@@ -193,34 +157,53 @@ export default function Home({ profile, sessions, workouts, onGoSessions, onGoTr
             </svg>
           </>
         ) : (
-          <p className="mt-4 rounded-xl bg-sage-100 p-2 text-sm text-slate-600">Aún no hay kilómetros registrados en las últimas 12 semanas.</p>
+          <p className="mt-4 rounded-xl bg-base-200 p-2 text-sm text-base-content/70">Aún no hay kilómetros registrados en las últimas 12 semanas.</p>
         )}
-        <p className="mb-2 mt-4 font-black text-night">Mejores tiempos</p>
+        <p className="mb-2 mt-4 font-black text-base-content">Mejores tiempos</p>
         {bestMarks.length === 0 ? (
-          <p className="text-sm text-slate-600">Sin marcas todavía: graba un entrenamiento con GPS para ver tu mejor ritmo y tu mejor 5 km.</p>
+          <p className="text-sm text-base-content/70">Sin marcas todavía: graba un entrenamiento con GPS para ver tu mejor ritmo y tu mejor 5 km.</p>
         ) : (
           <div className="space-y-1.5">
             {bestMarks.map((m) => (
               <div key={m.label} className="flex items-center justify-between text-sm">
-                <span className="text-slate-600">{m.label}</span>
-                <span className="font-black text-night">{m.value}</span>
+                <span className="text-base-content/70">{m.label}</span>
+                <span className="font-black text-base-content">{m.value}</span>
               </div>
             ))}
           </div>
         )}
-        <p className="mt-3 text-xs text-slate-500">El mejor 5 km se estima con tu mejor ritmo (5 × ritmo). El desnivel no se muestra: PULSO no guarda altura del GPS.</p>
-      </Card>
+        <p className="mt-3 text-xs text-base-content/60">El mejor 5 km se estima con tu mejor ritmo (5 × ritmo). El desnivel no se muestra: PULSO no guarda altura del GPS.</p>
+      </PulsoCard>
 
-      {/* Próximas sesiones */}
+      {/* Entrenar: botón destacado, se conserva tal cual. */}
+      <button onClick={onGoTrain} className="pulso-press flex w-full items-center justify-center gap-2 rounded-3xl bg-pulso py-4 text-lg font-black text-night shadow-lg shadow-pulso/40">
+        <IconPlay className="h-6 w-6" /> Entrenar con GPS
+      </button>
+
+      {/* Pasos hoy (contador del sistema). */}
+      <TodaySteps />
+
+      {/* Feed de actividades de la comunidad (Descubrir por defecto:
+          todo público; sin Segmented Siguiendo/Descubrir hasta que
+          exista el grafo de seguimiento). */}
+      <div className="space-y-2">
+        <SectionTitle>Actividad de la comunidad</SectionTitle>
+        <CommunityFeed
+          profile={profile} posts={posts} workouts={workouts} onRefresh={onRefresh}
+          guest={guest} onNeedAccount={onNeedAccount} backButtonRef={backButtonRef} gpsActive={gpsActive}
+        />
+      </div>
+
+      {/* Próximas sesiones, lista compacta. */}
       <div className="flex items-center justify-between">
-        <h3 className="text-lg font-black text-night">Próximas sesiones</h3>
-        <button className="text-sm font-bold text-pulso-dark" onClick={onGoSessions}>Ver todas →</button>
+        <SectionTitle>Próximas sesiones</SectionTitle>
+        <button className="text-sm font-bold text-base-content" onClick={onGoSessions}>Ver todas →</button>
       </div>
       {upcoming.length === 0 ? (
         <Empty text="No hay sesiones próximas. Crea la primera en la pestaña Comunidad." />
       ) : (
         upcoming.map((s) => (
-          <Card key={s.id}>
+          <PulsoCard key={s.id}>
             <div className="flex items-start gap-3">
               <div className="flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-2xl bg-night text-white">
                 <span className="text-lg leading-none">{sportEmoji(s.sport)}</span>
@@ -228,14 +211,14 @@ export default function Home({ profile, sessions, workouts, onGoSessions, onGoTr
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap gap-1.5"><Tag>{s.sport}</Tag><Tag>{s.level}</Tag></div>
-                <p className="mt-1 font-black text-night">{s.title}</p>
-                <p className="text-sm text-slate-600">
+                <p className="mt-1 font-black text-base-content">{s.title}</p>
+                <p className="text-sm text-base-content/70">
                   {weekdayName(s.date)} {formatDate(s.date)} · {s.time} · {s.place}
                 </p>
-                <p className="text-sm text-slate-500">Con {s.host_name} · {s.zone}</p>
+                <p className="text-sm text-base-content/60">Con {s.host_name} · {s.zone}</p>
               </div>
             </div>
-          </Card>
+          </PulsoCard>
         ))
       )}
     </div>

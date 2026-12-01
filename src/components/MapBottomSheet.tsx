@@ -127,7 +127,7 @@ export default function MapBottomSheet({ title, count, children, dock = false, h
             aria-label={handleLabel}
             className={`w-full px-4 pb-1 pt-2 ${dock ? 'md:hidden' : ''}`}
           >
-            <span className="mx-auto block h-1.5 w-12 rounded-full bg-slate-300" />
+            <span className="mx-auto block h-1.5 w-12 rounded-full bg-base-300" />
           </button>
           {header ? (
             collapsed ? (

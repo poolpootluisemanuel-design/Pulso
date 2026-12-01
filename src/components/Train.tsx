@@ -15,7 +15,7 @@ import ImportWatch from './ImportWatch'
 import PublishWorkoutCard from './PublishWorkoutCard'
 import type { PublishVisibility } from './PublishWorkoutCard'
 import WorkoutPostCard from './WorkoutPostCard'
-import { Empty, inputCls, selectCls } from './ui'
+import { Empty, SectionTitle, inputCls, selectCls } from './ui'
 
 export interface TrainActivity { gps: GpsProgress | null; music: MusicStatus | null }
 
@@ -115,10 +115,15 @@ export default function Train({ profile, workouts, posts, onRefresh, onActivity,
     } catch (e2) { setErr(e2 instanceof Error ? e2.message : 'No se pudo guardar.') }
   }
 
-  // Interruptor de tema: va en la pastilla flotante del mapa
-  // (GpsTracker lo recibe como headerActions).
+  // Interruptor de tema (Fase 1, spec §4.2): vive en el encabezado
+  // de la hoja inferior (GpsTracker lo recibe como headerActions y
+  // lo dibuja en el `header` de la hoja), no en la pastilla flotante
+  // del mapa, donde estaba escondido. Compacto: una sola fila con el
+  // toggle y las dos etiquetas. Sigue actuando SOLO sobre el
+  // contenedor de esta pantalla (data-theme de abajo), nunca sobre
+  // la raíz de la app (guarda anti-fuga, spec §6).
   const themeToggle = (
-    <label className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-base-100/95 px-3 py-2 text-base-content shadow-lg select-none">
+    <label className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-base-200 px-2 py-1 text-base-content select-none">
       <span className="text-[11px] font-bold">Claro</span>
       <input
         type="checkbox"
@@ -176,20 +181,22 @@ export default function Train({ profile, workouts, posts, onRefresh, onActivity,
           />
         )}
 
-        {/* Resumen (antes arriba de la pantalla, ahora en la hoja). */}
+        {/* Resumen (antes arriba de la pantalla, ahora en la hoja).
+            Fase 1: tamaños normalizados a la escala tipográfica
+            (spec §3.2): etiquetas text-[11px], valores text-2xl. */}
         <div className="stats stats-horizontal w-full bg-base-200 shadow-xs">
           <div className="stat px-3 py-3 place-items-center text-center">
-            <div className="stat-title text-[0.68rem]">Entrenamientos</div>
-            <div className="stat-value text-[1.45rem] font-extrabold tabular-nums">{workouts.length}</div>
+            <div className="stat-title text-[11px] font-bold uppercase tracking-wider">Entrenamientos</div>
+            <div className="stat-value text-2xl font-extrabold tabular-nums">{workouts.length}</div>
           </div>
           <div className="stat px-3 py-3 place-items-center text-center">
-            <div className="stat-title text-[0.68rem]">Distancia total</div>
-            <div className="stat-value text-[1.45rem] font-extrabold tabular-nums">{totalKm.toFixed(1)}</div>
+            <div className="stat-title text-[11px] font-bold uppercase tracking-wider">Distancia total</div>
+            <div className="stat-value text-2xl font-extrabold tabular-nums">{totalKm.toFixed(1)}</div>
             <div className="stat-desc">km</div>
           </div>
           <div className="stat px-3 py-3 place-items-center text-center">
-            <div className="stat-title text-[0.68rem]">Tiempo total</div>
-            <div className="stat-value text-[1.45rem] font-extrabold tabular-nums">{totalMin}</div>
+            <div className="stat-title text-[11px] font-bold uppercase tracking-wider">Tiempo total</div>
+            <div className="stat-value text-2xl font-extrabold tabular-nums">{totalMin}</div>
             <div className="stat-desc">min</div>
           </div>
         </div>
@@ -197,7 +204,7 @@ export default function Train({ profile, workouts, posts, onRefresh, onActivity,
         <CoachPlan profile={profile} workouts={workouts} onRefresh={onRefresh} />
 
         <div className="rounded-box bg-base-200 p-4 shadow-xs">
-          <h3 className="mb-3 text-lg font-bold text-base-content">Registro manual</h3>
+          <SectionTitle className="mb-3">Registro manual</SectionTitle>
           <form onSubmit={saveManual} className="space-y-3">
             <label className="block text-sm font-semibold text-base-content">
               <span className="mb-1 block">Deporte</span>
@@ -229,7 +236,7 @@ export default function Train({ profile, workouts, posts, onRefresh, onActivity,
           </form>
         </div>
 
-        <h3 className="text-lg font-bold text-base-content">Tu historial</h3>
+        <SectionTitle>Tu historial</SectionTitle>
         {workouts.length === 0 ? <Empty text="Aún no hay entrenamientos. Graba tu primera caminata con GPS o regístrala manual." /> : (
           <div className="space-y-2">
             {workouts.map((w) => {

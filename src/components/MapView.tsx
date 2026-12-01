@@ -578,7 +578,7 @@ export default function MapView({
   return (
     <div className={immersive ? 'flex h-full flex-col' : undefined}>
       {!online && offlineNote && (
-        <p className="mb-2 rounded-xl bg-amber-50 p-2 text-center text-xs font-semibold text-amber-800">{offlineNote}</p>
+        <p role="alert" className="alert alert-warning mb-2 rounded-3xl px-3 py-2 text-center text-xs font-semibold shadow-md">{offlineNote}</p>
       )}
       <div className={`pulso-map relative w-full overflow-hidden ${immersive ? 'min-h-0 flex-1' : 'rounded-2xl border border-night/20 shadow-md shadow-night/20'}`} style={immersive ? undefined : { height }}>
         <div ref={containerRef} className="h-full w-full" style={{ background: basemap === 'dark' ? '#0A1B2E' : '#EFEAE2' }} />
@@ -610,15 +610,15 @@ export default function MapView({
         <div className="pulso-map-controls-top absolute left-2 top-2 z-10 flex flex-col gap-1.5">
           <div className="flex gap-1.5">
             <button type="button" onClick={() => switchBasemap('sport')} aria-label="Mapa deportivo"
-              className={`rounded-full px-2.5 py-1.5 text-xs font-black shadow-lg ${basemap === 'sport' ? 'bg-pulso text-night' : 'bg-white/95 text-night'}`}>
+              className={`rounded-full px-2.5 py-1.5 text-xs font-black shadow-lg ${basemap === 'sport' ? 'bg-pulso text-night' : 'bg-base-100/95 text-base-content'}`}>
               🏃 Deportivo
             </button>
             <button type="button" onClick={() => switchBasemap('dark')} aria-label="Mapa oscuro"
-              className={`rounded-full px-2.5 py-1.5 text-xs font-black shadow-lg ${basemap === 'dark' ? 'bg-pulso text-night' : 'bg-white/95 text-night'}`}>
+              className={`rounded-full px-2.5 py-1.5 text-xs font-black shadow-lg ${basemap === 'dark' ? 'bg-pulso text-night' : 'bg-base-100/95 text-base-content'}`}>
               🌙 Oscuro
             </button>
             <button type="button" onClick={() => switchBasemap('satellite')} aria-label="Mapa satélite"
-              className={`rounded-full px-2.5 py-1.5 text-xs font-black shadow-lg ${basemap === 'satellite' ? 'bg-pulso text-night' : 'bg-white/95 text-night'}`}>
+              className={`rounded-full px-2.5 py-1.5 text-xs font-black shadow-lg ${basemap === 'satellite' ? 'bg-pulso text-night' : 'bg-base-100/95 text-base-content'}`}>
               🛰️ Satélite
             </button>
           </div>
@@ -634,23 +634,23 @@ export default function MapView({
             atribución de MapLibre queda abajo a la derecha, dentro del
             contenedor del mapa: la hoja inferior es hermana flex bajo
             el mapa, así que nunca la tapa en ningún estado. */}
-        <div className="pulso-map-controls-top absolute right-2 top-2 z-10 flex flex-col divide-y divide-slate-200 overflow-hidden rounded-2xl bg-white/95 shadow-lg">
+        <div className="pulso-map-controls-top absolute right-2 top-2 z-10 flex flex-col divide-y divide-base-300 overflow-hidden rounded-2xl bg-base-100/95 shadow-lg">
           <button type="button" onClick={() => zoomBy(1)} aria-label="Acercar el mapa"
-            className="flex h-11 w-28 items-center justify-center text-lg font-black text-night">+</button>
+            className="flex h-11 w-28 items-center justify-center text-lg font-black text-base-content">+</button>
           <button type="button" onClick={() => zoomBy(-1)} aria-label="Alejar el mapa"
-            className="flex h-11 w-28 items-center justify-center text-lg font-black text-night">−</button>
+            className="flex h-11 w-28 items-center justify-center text-lg font-black text-base-content">−</button>
           {points !== undefined && (
             <button type="button" onClick={locateMe} disabled={!points || points.length === 0} aria-label="Centrar en mi ubicación"
-              className="flex h-11 w-28 items-center justify-center gap-1 text-xs font-black text-night disabled:opacity-40">◎ Ubicación</button>
+              className="flex h-11 w-28 items-center justify-center gap-1 text-xs font-black text-base-content disabled:opacity-40">◎ Ubicación</button>
           )}
           <button type="button" onClick={toggle3d} aria-label="Cambiar vista 2D o 3D"
-            className={`flex h-11 w-28 items-center justify-center text-xs font-black ${is3d ? 'bg-pulso text-night' : 'text-night'}`}>
+            className={`flex h-11 w-28 items-center justify-center text-xs font-black ${is3d ? 'bg-pulso text-night' : 'text-base-content'}`}>
             {is3d ? '3D ✓' : '2D'}
           </button>
           <button type="button" onClick={() => rotate(45)} onDoubleClick={resetNorth}
             title="Tocar: girar 45° · Doble toque: volver al norte"
             aria-label="Girar el mapa (doble toque para volver al norte)"
-            className="flex h-11 w-28 items-center justify-center gap-1 text-xs font-black text-night">⟳ Girar</button>
+            className="flex h-11 w-28 items-center justify-center gap-1 text-xs font-black text-base-content">⟳ Girar</button>
         </div>
         {/* Seguimiento soltado al arrastrar: botón para volver a
             centrarte en tu posición en vivo. */}

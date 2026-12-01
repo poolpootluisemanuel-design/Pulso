@@ -5,7 +5,24 @@
 // Antes esta vista vivía dentro de Sesiones → Mapa → "Rutas"; se
 // movió aquí tal cual, sin duplicar componentes: la lista es
 // RecommendedRoutes y el mapa es el MapView que ya existía.
-import { lazy, Suspense, useEffect, useState } from 'react'
+//
+// Fase 3 (spec §4.6): el mapa fijo de 320 px pasa a mapa inmersivo
+// con hoja (mismo contenedor .pulso-map-immersive + MapBottomSheet
+// en modo dock que Sesiones → Mapa): mapa a pantalla completa, hoja
+// con la lista de rutas (compacta al expandir, como ya hace
+// RecommendedRoutes), pastilla flotante con Segmented. La vista
+// 'lista' es la lista sin mapa (ahí vuelven a verse el encabezado y
+// los tabs de Explorar, que el contenedor inmersivo tapa); por
+// defecto se entra en 'mapa', como antes se veía el mapa arriba.
+// La ruta seleccionada sigue dibujándose en rosa con borde blanco
+// (estilo deportivo) y «Recorrer esta ruta» sigue siendo la guía
+// que se pasa a Entrenar (guideRoute intacto, prop onRunRoute).
+// El botón «Mostrar las más cercanas a mí» queda dentro de la hoja,
+// no flotando sobre el mapa.
+// Botón atrás (spec §3.4): la hoja de Rutas sigue el comportamiento
+// del mapa inmersivo (ya cubierto): atrás con el mapa abierto vuelve
+// a la lista, sin remontar (RoutesBackHandle, patrón ref existente).
+import { lazy, Suspense, useEffect, useState, type MutableRefObject } from 'react'
 import type { Profile } from '../lib/types'
 import RecommendedRoutes from './RecommendedRoutes'
 import type { RouteLocState } from './RecommendedRoutes'
@@ -13,13 +30,24 @@ import { RECOMMENDED_ROUTES, routesSortedByZone } from '../lib/routes'
 import type { RecommendedRoute } from '../lib/routes'
 import { isNative } from '../lib/native'
 import { getNativeCurrentPosition } from '../lib/nativeGps'
+import MapBottomSheet, { type SheetState } from './MapBottomSheet'
+import { Segmented } from './ui'
 
 // El mapa (MapLibre, ~1 MB) solo se descarga cuando se abre esta
 // pestaña, no en la primera carga de la app.
 const MapView = lazy(() => import('./MapView'))
 import type { MapMarker } from './MapView'
 
-export default function RoutesTab({ profile, onRunRoute }: { profile: Profile; onRunRoute?: (route: RecommendedRoute) => void }) {
+/** Lo que RoutesTab expone a App para el botón atrás: cómo cerrar
+ *  el mapa inmersivo sin remontar (mismo patrón que
+ *  SessionsBackHandle). */
+export interface RoutesBackHandle {
+  /** Vuelve la vista a 'lista'; la ruta seleccionada, el filtro y
+   *  la ubicación se conservan. */
+  closeMap: () => void
+}
+
+export default function RoutesTab({ profile, onRunRoute, onMapImmersiveChange, backButtonRef, gpsActive = false }: { profile: Profile; onRunRoute?: (route: RecommendedRoute) => void; onMapImmersiveChange?: (active: boolean) => void; backButtonRef?: MutableRefObject<RoutesBackHandle | null>; /** Grabación GPS activa: el contenedor inmersivo reserva los 52 px de la barrita «● Grabando…» (Fase 5, 6b). */ gpsActive?: boolean }) {
   // Primera ruta que se muestra al entrar: la primera de su zona.
   const [selectedRoute, setSelectedRoute] = useState<RecommendedRoute>(
     () => routesSortedByZone(profile.zone)[0] || RECOMMENDED_ROUTES[0]
@@ -29,6 +57,35 @@ export default function RoutesTab({ profile, onRunRoute }: { profile: Profile; o
   const [gpsCenter, setGpsCenter] = useState<{ lat: number; lng: number } | null>(null)
   // Estado de la ubicación pedida a mano (botón de rutas cercanas).
   const [locState, setLocState] = useState<RouteLocState>('idle')
+  // Vista Lista / Mapa (como Sesiones): por defecto el mapa
+  // inmersivo, que es como se veía antes (mapa arriba, lista abajo).
+  const [view, setView] = useState<'lista' | 'mapa'>('mapa')
+  // Estado de la hoja inferior inmersiva (contraída / media /
+  // expandida). Empieza en media, como Sesiones → Mapa.
+  const [sheet, setSheet] = useState<SheetState>('medium')
+
+  // Botón atrás: cerrar el mapa es solo volver la vista a 'lista',
+  // sin remontar (la ruta seleccionada, el filtro y la ubicación
+  // se conservan).
+  useEffect(() => {
+    if (!backButtonRef) return
+    backButtonRef.current = { closeMap: () => setView('lista') }
+    return () => { backButtonRef.current = null }
+  }, [backButtonRef])
+  // Avisar a App (esconde el encabezado, sube el dock de música a
+  // z-40) y bloquear el scroll de la página detrás mientras el mapa
+  // inmersivo está abierto.
+  const immersive = view === 'mapa'
+  useEffect(() => {
+    onMapImmersiveChange?.(immersive)
+    return () => { onMapImmersiveChange?.(false) }
+  }, [immersive, onMapImmersiveChange])
+  useEffect(() => {
+    if (!immersive) return
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => { document.body.style.overflow = prev }
+  }, [immersive])
 
   // Al entrar, intenta centrar en el GPS si el permiso ya está
   // concedido (sin preguntar de nuevo); si no, centra en su zona.
@@ -82,35 +139,91 @@ export default function RoutesTab({ profile, onRunRoute }: { profile: Profile; o
   // El mapa abre en el deportivo (MapView: 'sport' por defecto, con
   // satélite de respaldo si falla); la elección se guarda.
 
-  return (
-    <div className="space-y-4">
-      <div>
-        <h2 className="text-2xl font-black text-teal-dark">Rutas para entrenar</h2>
-        <p className="text-sm text-slate-600">Explora rutas recomendadas y recórrelas con GPS en Entrenar. Elegir una ruta no te apunta a ninguna sesión.</p>
-      </div>
+  const routeMarkers: MapMarker[] = [
+    { key: 'r-inicio', lat: selectedRoute.points[0].lat, lng: selectedRoute.points[0].lng, emoji: '🟢', color: '#14B8A6', popupHtml: '<b>Inicio</b>' },
+    { key: 'r-fin', lat: selectedRoute.points[selectedRoute.points.length - 1].lat, lng: selectedRoute.points[selectedRoute.points.length - 1].lng, emoji: '🏁', color: '#E63946', popupHtml: '<b>Fin</b>' },
+    ...youMarker,
+  ]
+  const routesList = (
+    <RecommendedRoutes
+      selectedId={selectedRoute?.id || null}
+      onSelect={setSelectedRoute}
+      onRun={(r) => onRunRoute?.(r)}
+      userZone={profile.zone}
+      userPosition={gpsCenter}
+      onRequestLocation={requestUserPosition}
+      locState={locState}
+      compact={view === 'mapa' && sheet === 'expanded'}
+    />
+  )
 
-      <Suspense fallback={<div className="rounded-2xl bg-night p-4 text-center text-sm text-white/70" style={{ height: 320 }}>Cargando mapa…</div>}>
-        <MapView
-          center={selectedRoute.points[0]}
-          guidePoints={selectedRoute.points}
-          markers={[
-            { key: 'r-inicio', lat: selectedRoute.points[0].lat, lng: selectedRoute.points[0].lng, emoji: '🟢', color: '#14B8A6', popupHtml: '<b>Inicio</b>' },
-            { key: 'r-fin', lat: selectedRoute.points[selectedRoute.points.length - 1].lat, lng: selectedRoute.points[selectedRoute.points.length - 1].lng, emoji: '🏁', color: '#E63946', popupHtml: '<b>Fin</b>' },
-            ...youMarker,
+  // Vista de lista (sin mapa): encabezado + cambio Lista/Mapa +
+  // lista de rutas. Aquí vuelven a verse los tabs de Explorar.
+  if (view === 'lista') {
+    return (
+      <div className="space-y-4">
+        <div>
+          <h2 className="text-2xl font-black text-base-content">Rutas para entrenar</h2>
+          <p className="text-sm text-base-content/70">Explora rutas recomendadas y recórrelas con GPS en Entrenar. Elegir una ruta no te apunta a ninguna sesión.</p>
+        </div>
+        <Segmented
+          value={view}
+          onChange={(id) => setView(id)}
+          options={[
+            { id: 'lista', label: '📋 Lista' },
+            { id: 'mapa', label: '🗺️ Mapa' },
           ]}
-          height={320}
-          offlineNote="📶 Sin internet: el mapa necesita internet para cargar las calles."
         />
-      </Suspense>
-      <RecommendedRoutes
-        selectedId={selectedRoute?.id || null}
-        onSelect={setSelectedRoute}
-        onRun={(r) => onRunRoute?.(r)}
-        userZone={profile.zone}
-        userPosition={gpsCenter}
-        onRequestLocation={requestUserPosition}
-        locState={locState}
-      />
+        {routesList}
+      </div>
+    )
+  }
+
+  // Mapa inmersivo (Fase 3): contenedor fixed a pantalla completa,
+  // mismo que Sesiones → Mapa. El mapa llena el área sobre la
+  // navegación + el dock de música (que quedan visibles y
+  // funcionales). La hoja es hija flex (modo dock): el mapa ocupa
+  // lo que queda arriba y la atribución de MapLibre queda visible
+  // justo encima de la hoja, nunca tapada. En escritorio la hoja es
+  // panel lateral. Se sale con ← Rutas (Segmented de la pastilla).
+  return (
+    <div className={`pulso-map-immersive ${gpsActive ? 'pulso-map-immersive-gps' : ''}`}>
+      <div className="relative min-h-0 flex-1">
+        <Suspense fallback={<div className="flex h-full items-center justify-center bg-[#EFEAE2] text-sm font-bold text-base-content">🗺️ Cargando mapa…</div>}>
+          <MapView
+            center={selectedRoute.points[0]}
+            guidePoints={selectedRoute.points}
+            markers={routeMarkers}
+            offlineNote="📶 Sin internet: el mapa necesita internet para cargar las calles."
+            immersive
+          />
+        </Suspense>
+        {/* Pastilla flotante: salir a la lista. Segmented único
+            (spec §3.3.3), como la de Sesiones → Mapa. Sin botón «+»:
+            en Rutas no hay acción de crear; un + muerto sería peor. */}
+        <div className="absolute left-2 z-20 flex items-center gap-2" style={{ top: 'calc(env(safe-area-inset-top, 0px) + 10px)' }}>
+          <div className="shadow-lg">
+            <Segmented
+              value="mapa"
+              onChange={(id) => { if (id === 'lista') setView('lista') }}
+              options={[
+                { id: 'lista', label: '← Rutas' },
+                { id: 'mapa', label: `🗺️ ${profile.zone}` },
+              ]}
+            />
+          </div>
+        </div>
+      </div>
+      <MapBottomSheet
+        dock
+        title="Rutas recomendadas"
+        count={RECOMMENDED_ROUTES.length}
+        collapsedTitle={`Rutas (${RECOMMENDED_ROUTES.length})`}
+        state={sheet}
+        onStateChange={setSheet}
+      >
+        {routesList}
+      </MapBottomSheet>
     </div>
   )
 }

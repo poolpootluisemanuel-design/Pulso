@@ -10,12 +10,15 @@
 import { useState } from 'react'
 import { RECOMMENDED_ROUTES, distanceToRouteStartKm, routesSortedByDistance, routesSortedByZone, routeDistanceKm } from '../lib/routes'
 import type { RecommendedRoute, RoutePoint } from '../lib/routes'
-import { Btn, Card, Tag } from './ui'
+import { ChipToggle, PulsoBtn, PulsoCard, Tag } from './ui'
 
 const DIFFICULTY_COLOR: Record<string, string> = {
+  // Insignias de dificultad: texto oscuro sobre tinte (patrón
+  // corregido §8.1). 'Exigente' usaba text-pulso-dark sobre el tinte
+  // (3,45:1, falla AA); 'Fácil' ya pasaba con text-teal-dark y se queda.
   'Fácil': 'bg-teal/10 text-teal-dark',
   'Media': 'bg-amber-100 text-amber-800',
-  'Exigente': 'bg-pulso/10 text-pulso-dark',
+  'Exigente': 'bg-pulso/10 text-base-content',
 }
 
 type Filter = 'cerca' | 'isla' | 'cancun' | 'todas'
@@ -73,43 +76,43 @@ export default function RecommendedRoutes({
     <div className="space-y-2">
       {!compact && (
         <>
-          <p className="text-sm font-bold text-teal-dark">
+          <p className="text-sm font-bold text-base-content">
             🏃 Rutas recomendadas para correr
             {userPosition && filter === 'cerca' ? ' · Ordenadas por distancia al inicio' : mine.length > 0 && filter === 'cerca' ? ` · Cerca de ti en ${userZone} (${mine.length})` : ''}
           </p>
-          <p className="text-xs text-slate-500">Toca una ruta para verla en el mapa. Las distancias son aproximadas, calculadas del trazado. El marcador 🧍 en el mapa eres tú.</p>
+          <p className="text-xs text-base-content/60">Toca una ruta para verla en el mapa. Las distancias son aproximadas, calculadas del trazado. El marcador 🧍 en el mapa eres tú.</p>
         </>
       )}
       {!userPosition && onRequestLocation && (
         <div className="space-y-1">
-          <button
+          <PulsoBtn
+            variant="coral"
+            className="w-full"
             onClick={onRequestLocation}
             disabled={locState === 'loading'}
-            className="w-full rounded-full bg-teal px-3 py-2 text-sm font-bold text-white disabled:opacity-50"
           >
             {locState === 'loading' ? '📍 Buscando tu ubicación…' : '📍 Mostrar las más cercanas a mí'}
-          </button>
+          </PulsoBtn>
           {locState === 'denied' && (
-            <p className="rounded-xl bg-amber-50 p-2 text-xs text-amber-800">Sin permiso de ubicación: las rutas se ordenan por tu zona. Activa la ubicación en Ajustes → PULSO → Permisos → Ubicación y vuelve a intentarlo.</p>
+            <p role="alert" className="alert alert-warning rounded-3xl px-3 py-2 text-xs shadow-md">Sin permiso de ubicación: las rutas se ordenan por tu zona. Activa la ubicación en Ajustes → PULSO → Permisos → Ubicación y vuelve a intentarlo.</p>
           )}
           {locState === 'unavailable' && (
-            <p className="rounded-xl bg-amber-50 p-2 text-xs text-amber-800">No se pudo tomar tu ubicación en este teléfono. Las rutas se ordenan por tu zona.</p>
+            <p role="alert" className="alert alert-warning rounded-3xl px-3 py-2 text-xs shadow-md">No se pudo tomar tu ubicación en este teléfono. Las rutas se ordenan por tu zona.</p>
           )}
         </div>
       )}
       {userPosition && !compact && (
-        <p className="rounded-xl bg-teal/10 p-2 text-xs font-semibold text-teal-dark">🧍 Estás aquí: las rutas están ordenadas del inicio más cercano al más lejano. Toca una para ver en el mapa qué tan lejos te queda el inicio.</p>
+        <p className="alert alert-info rounded-3xl px-3 py-2 text-xs font-semibold shadow-md">🧍 Estás aquí: las rutas están ordenadas del inicio más cercano al más lejano. Toca una para ver en el mapa qué tan lejos te queda el inicio.</p>
       )}
       <div className="flex flex-wrap gap-1.5">
         {chips.map((c) => (
-          <button key={c.id} onClick={() => setFilter(c.id)}
-            className={`rounded-full px-3 py-1.5 text-xs font-bold ${filter === c.id ? 'bg-night text-white' : 'bg-white text-slate-600 shadow-sm'}`}>
+          <ChipToggle key={c.id} size="sm" selected={filter === c.id} onClick={() => setFilter(c.id)}>
             {c.label}
-          </button>
+          </ChipToggle>
         ))}
       </div>
       {visible.length === 0 && (
-        <p className="rounded-xl bg-slate-100 p-3 text-center text-sm text-slate-600">No hay rutas en esta zona todavía.</p>
+        <p className="rounded-xl bg-base-200 p-3 text-center text-sm text-base-content/70">No hay rutas en esta zona todavía.</p>
       )}
       {visible.map((r) => {
         const selected = selectedId === r.id
@@ -118,29 +121,29 @@ export default function RecommendedRoutes({
           return (
             <div key={r.id}>
               <button className="w-full text-left" onClick={() => onSelect(r)}>
-                <div className={`flex items-center gap-2 rounded-xl bg-white px-3 py-2.5 shadow-sm ${selected ? 'ring-2 ring-pulso' : ''}`}>
-                  <span className="min-w-0 flex-1 truncate text-sm font-bold text-night">{r.name}</span>
-                  {distKm !== null && <span className="shrink-0 text-[11px] font-semibold text-teal-dark">🧍 {distKm.toFixed(1)} km</span>}
-                  <span className="shrink-0 text-[11px] font-semibold text-slate-500">~{routeDistanceKm(r).toFixed(1)} km</span>
+                <div className={`flex items-center gap-2 rounded-xl bg-base-100 px-3 py-2.5 shadow-sm ${selected ? 'ring-2 ring-pulso' : ''}`}>
+                  <span className="min-w-0 flex-1 truncate text-sm font-bold text-base-content">{r.name}</span>
+                  {distKm !== null && <span className="shrink-0 text-[11px] font-semibold text-base-content/70">🧍 {distKm.toFixed(1)} km</span>}
+                  <span className="shrink-0 text-[11px] font-semibold text-base-content/60">~{routeDistanceKm(r).toFixed(1)} km</span>
                   <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${DIFFICULTY_COLOR[r.difficulty]}`}>{r.difficulty}</span>
                 </div>
               </button>
               {selected && (
-                <Btn variant="coral" className="mt-2 w-full" onClick={() => onRun(r)}>
-                  ▶ Recorrer esta ruta con GPS
-                </Btn>
+                <PulsoBtn variant="coral" size="lg" className="mt-2 w-full" onClick={() => onRun(r)}>
+                  ▶ Recorrer esta ruta
+                </PulsoBtn>
               )}
             </div>
           )
         }
         return (
-          <Card key={r.id} className={selected ? 'ring-2 ring-pulso' : ''}>
+          <PulsoCard key={r.id} className={selected ? 'ring-2 ring-pulso' : ''}>
             <button className="w-full text-left" onClick={() => onSelect(r)}>
               <div className="flex items-start justify-between gap-2">
                 <p className="text-base font-bold">{r.name}</p>
                 <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-bold ${DIFFICULTY_COLOR[r.difficulty]}`}>{r.difficulty}</span>
               </div>
-              <p className="mt-1 text-sm text-slate-600">{r.blurb}</p>
+              <p className="mt-1 text-sm text-base-content/70">{r.blurb}</p>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 <Tag>📍 {r.zone}</Tag>
                 <Tag>~{routeDistanceKm(r).toFixed(1)} km</Tag>
@@ -151,11 +154,11 @@ export default function RecommendedRoutes({
               </div>
             </button>
             {selected && (
-              <Btn variant="coral" className="mt-3 w-full" onClick={() => onRun(r)}>
-                ▶ Recorrer esta ruta con GPS
-              </Btn>
+              <PulsoBtn variant="coral" size="lg" className="mt-3 w-full" onClick={() => onRun(r)}>
+                ▶ Recorrer esta ruta
+              </PulsoBtn>
             )}
-          </Card>
+          </PulsoCard>
         )
       })}
     </div>

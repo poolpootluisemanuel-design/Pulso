@@ -1,12 +1,13 @@
-import { useState } from 'react'
-import type { AuthUser, Post, Profile } from '../lib/types'
+import { useEffect, useState, type MutableRefObject } from 'react'
+import type { AuthUser, Post, Profile, Workout } from '../lib/types'
 import { DAYS, LEVELS, SPORTS, ZONES } from '../lib/types'
 import { changePassword, clearFailedOp, deletePost, listFailedOps, saveProfile, signOut, type FailedOp } from '../lib/store'
-import { detectZone } from '../lib/utils'
+import { computeStreak, detectZone } from '../lib/utils'
 import { postDisplayText } from '../lib/routeShare'
 import { isNative } from '../lib/native'
-import { Btn, Card, Empty, Field, inputCls, selectCls } from './ui'
+import { Avatar, ChipToggle, PulsoBtn, PulsoCard, Empty, Field, SectionTitle, StatRow, inputCls, selectCls } from './ui'
 import PublicProfile from './PublicProfile'
+import type { SearchBackHandle } from './Search'
 
 const FAILED_KIND_LABEL: Record<string, string> = {
   workout: 'Entrenamiento',
@@ -19,7 +20,7 @@ const FAILED_KIND_LABEL: Record<string, string> = {
   'chat-message': 'Mensaje del chat',
 }
 
-export default function ProfileTab({ user, profile, posts, onRefresh, onSignOut, onShowTutorial, onShowPermissions, onGoAdmin }: { user: AuthUser; profile: Profile; posts: Post[]; onRefresh: () => void; onSignOut: () => void; onShowTutorial?: () => void; onShowPermissions?: () => void; onGoAdmin?: () => void }) {
+export default function ProfileTab({ user, profile, posts, workouts, onRefresh, onSignOut, onShowTutorial, onShowPermissions, onGoAdmin, gpsActive = false, backButtonRef }: { user: AuthUser; profile: Profile; posts: Post[]; /** Entrenamientos propios, ya cargados por App (NB5, Fase 5): ProfileTab ya no hace su propia query. */ workouts: Workout[]; onRefresh: () => void; onSignOut: () => void; onShowTutorial?: () => void; onShowPermissions?: () => void; onGoAdmin?: () => void; /** Grabación GPS activa: la hoja «Ver como me ven» sube 52 px (Fase 5, 6b). */ gpsActive?: boolean; /** Botón atrás (patrón ref de Search, spec §3.4): si la vista previa «Ver como me ven» está abierta, atrás la cierra (N8, Fase 5). */ backButtonRef?: MutableRefObject<SearchBackHandle | null> }) {
   const [name, setName] = useState(profile.name)
   const [zone, setZone] = useState(profile.zone)
   const [bio, setBio] = useState(profile.bio)
@@ -69,9 +70,27 @@ export default function ProfileTab({ user, profile, posts, onRefresh, onSignOut,
   // Vista previa "Ver como me ven": el mismo perfil público que ven
   // los demás en Comunidad, sin correo ni botones de editar.
   const [showPreview, setShowPreview] = useState(false)
+  // Botón atrás (N8, Fase 5): avisar a App si la vista previa está
+  // abierta y exponer cómo cerrarla sin desmontar Perfil (mismo
+  // patrón que Search y que el feed de Inicio).
+  useEffect(() => {
+    if (!backButtonRef) return
+    backButtonRef.current = {
+      hasSubview: showPreview,
+      closeSubview: () => setShowPreview(false),
+    }
+    return () => { backButtonRef.current = null }
+  }, [showPreview, backButtonRef])
   // Borrar una publicación propia: dos toques para confirmar.
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null)
   const myPosts = posts.filter((p) => p.profile_id === profile.id)
+
+  // "Mis números" (spec §4.8.2): entrenamientos / km totales / racha.
+  // NB5 (Fase 5): los entrenamientos llegan por props desde App
+  // (que ya los carga con listWorkouts); el useEffect/loadStats de
+  // aquí duplicaba la query en cada montaje de Perfil.
+  const totalKm = workouts.reduce((s, w) => s + (w.distance_km || 0), 0)
+  const streak = computeStreak(workouts)
 
   async function removePost(id: string) {
     setErr('')
@@ -118,33 +137,49 @@ export default function ProfileTab({ user, profile, posts, onRefresh, onSignOut,
 
   return (
     <div className="space-y-4">
-      <h2 className="text-2xl font-black text-teal-dark">Mi perfil</h2>
-      <Card>
+      <h2 className="text-2xl font-black text-base-content">Mi perfil</h2>
+
+      {/* (1) Cabecera de perfil */}
+      <PulsoCard>
         <div className="flex items-center gap-3">
-          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-coral text-2xl font-black text-night">{profile.name.slice(0, 1).toUpperCase()}</div>
-          <div>
-            <p className="text-lg font-bold">{profile.name}</p>
-            <p className="text-sm text-slate-600">{user.email}</p>
-            <p className="text-sm text-slate-500">{profile.zone}</p>
+          <Avatar name={profile.name} size={56} />
+          <div className="min-w-0">
+            <p className="truncate text-lg font-bold">{profile.name}</p>
+            <p className="text-sm text-base-content/70">{profile.zone}</p>
+            <p className="truncate text-sm text-base-content/70">{user.email}</p>
           </div>
         </div>
-        <Btn variant="teal" className="mt-3 w-full" onClick={() => setShowPreview(true)}>
+        <PulsoBtn variant="teal" className="mt-3 w-full" onClick={() => setShowPreview(true)}>
           👀 Ver como me ven
-        </Btn>
-        <p className="mt-1 text-center text-xs text-slate-500">
+        </PulsoBtn>
+        <p className="mt-1 text-center text-xs text-base-content/70">
           Así se ve tu perfil para los demás: sin tu correo y sin botones de editar.
         </p>
-      </Card>
+      </PulsoCard>
 
-      <Card>
-        <p className="mb-2 font-black text-night">Mis publicaciones ({myPosts.length})</p>
+      {/* (2) Mis números */}
+      <PulsoCard>
+        <SectionTitle className="mb-2">Mis números</SectionTitle>
+        <StatRow
+          items={[
+            { label: 'Entrenamientos', value: workouts.length },
+            { label: 'Km totales', value: totalKm.toFixed(1), unit: 'km' },
+            { label: 'Racha', value: streak, unit: 'días' },
+          ]}
+        />
+      </PulsoCard>
+
+      {/* (3) Mis publicaciones (misma lista compacta, piel nueva;
+          se conserva el borrar en dos toques) */}
+      <PulsoCard>
+        <SectionTitle className="mb-2">Mis publicaciones ({myPosts.length})</SectionTitle>
         {myPosts.length === 0 ? (
           <Empty text="Aún no has publicado nada en Comunidad." />
         ) : (
           <ul className="space-y-2">
             {myPosts.map((p) => (
-              <li key={p.id} className="rounded-xl bg-sage-100 p-2">
-                <p className="text-xs text-slate-500">{new Date(p.created_at).toLocaleString('es-MX')}</p>
+              <li key={p.id} className="rounded-xl bg-base-200 p-2">
+                <p className="text-xs text-base-content/70">{new Date(p.created_at).toLocaleString('es-MX')}</p>
                 {/* Un recorrido muestra su nota (o su resumen), nunca el marcador con la ruta codificada. */}
                 <p className="mt-0.5 text-sm">{postDisplayText(p.text)}</p>
                 <button
@@ -160,28 +195,34 @@ export default function ProfileTab({ user, profile, posts, onRefresh, onSignOut,
             ))}
           </ul>
         )}
-      </Card>
+      </PulsoCard>
 
+      {/* N8 (Fase 5): la hoja PublicProfile «Ver como me ven» está
+          cableada al botón atrás con el patrón ref existente (ver
+          arriba): atrás la cierra y Luis se queda en Perfil. */}
       {showPreview && (
         <PublicProfile
           profile={profile}
           posts={myPosts}
           title="Así te ven los demás"
           onClose={() => setShowPreview(false)}
+          gpsActive={gpsActive}
         />
       )}
 
-      <Card>
+      {/* (4) Editar perfil */}
+      <PulsoCard>
+        <SectionTitle className="mb-3">Editar perfil</SectionTitle>
         <form onSubmit={save} className="space-y-3">
           <Field label="Nombre"><input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} required /></Field>
           <Field label="Zona">
             <select className={selectCls} value={zone} onChange={(e) => setZone(e.target.value)}>{ZONES.map((z) => <option key={z}>{z}</option>)}</select>
           </Field>
           <div>
-            <Btn type="button" variant="teal" className="w-full" onClick={detectMyZone} disabled={zoneBusy}>
+            <PulsoBtn type="button" variant="teal" className="w-full" onClick={detectMyZone} disabled={zoneBusy}>
               {zoneBusy ? 'Detectando tu zona…' : '📍 Detectar mi zona con GPS'}
-            </Btn>
-            {zoneMsg && <p className="mt-1 text-xs font-semibold text-teal-dark">{zoneMsg}</p>}
+            </PulsoBtn>
+            {zoneMsg && <p className="mt-1 text-xs font-semibold text-base-content">{zoneMsg}</p>}
           </div>
           <Field label="Bio"><input className={inputCls} value={bio} onChange={(e) => setBio(e.target.value)} placeholder="Cuéntanos cómo entrenas…" /></Field>
           <label className="flex items-center gap-2 text-sm font-medium">
@@ -189,13 +230,12 @@ export default function ProfileTab({ user, profile, posts, onRefresh, onSignOut,
             🌱 Soy principiante (modo sin comparación)
           </label>
           <div>
-            <p className="mb-1 text-sm font-medium text-slate-700">Mis deportes y nivel</p>
+            <p className="mb-1 text-sm font-medium text-base-content">Mis deportes y nivel</p>
             <div className="flex flex-wrap gap-2">
               {SPORTS.map((s) => (
-                <button key={s} type="button" onClick={() => toggleSport(s)}
-                  className={`rounded-full px-3 py-1.5 text-sm font-semibold ${sports.some((x) => x.sport === s) ? 'bg-teal text-white' : 'bg-sage-100 text-teal-dark'}`}>
+                <ChipToggle key={s} selected={sports.some((x) => x.sport === s)} onClick={() => toggleSport(s)}>
                   {s}
-                </button>
+                </ChipToggle>
               ))}
             </div>
             {sports.map((s) => (
@@ -208,66 +248,47 @@ export default function ProfileTab({ user, profile, posts, onRefresh, onSignOut,
             ))}
           </div>
           <div>
-            <p className="mb-1 text-sm font-medium text-slate-700">Disponibilidad</p>
+            <p className="mb-1 text-sm font-medium text-base-content">Disponibilidad</p>
             <div className="flex flex-wrap gap-2">
               {DAYS.map((d) => (
-                <button key={d} type="button" onClick={() => toggleDay(d)}
-                  className={`rounded-full px-3 py-1.5 text-sm font-semibold ${availability.includes(d) ? 'bg-coral text-night' : 'bg-sage-100 text-teal-dark'}`}>
+                <ChipToggle key={d} selected={availability.includes(d)} onClick={() => toggleDay(d)}>
                   {d}
-                </button>
+                </ChipToggle>
               ))}
             </div>
           </div>
-          {err && <p className="rounded-xl bg-red-50 p-2 text-sm text-red-700">{err}</p>}
-          {msg && <p className="rounded-xl bg-teal/10 p-2 text-sm text-teal-dark">{msg}</p>}
-          <Btn type="submit" variant="coral" className="w-full">Guardar perfil</Btn>
+          {err && <p role="alert" className="alert alert-error rounded-3xl text-sm shadow-md">{err}</p>}
+          {msg && <p role="alert" className="alert alert-success rounded-3xl text-sm shadow-md">{msg}</p>}
+          <PulsoBtn type="submit" variant="coral" className="w-full">Guardar perfil</PulsoBtn>
         </form>
-      </Card>
-
-      <Card>
-        <button className="font-semibold text-teal-dark underline" onClick={() => setShowPw(!showPw)}>
-          Cambiar mi contraseña
-        </button>
-        {showPw && (
-          <form onSubmit={changePw} className="mt-3 space-y-2">
-            <Field label="Contraseña actual"><input className={inputCls} type="password" value={currentPw} onChange={(e) => setCurrentPw(e.target.value)} required /></Field>
-            <Field label="Contraseña nueva"><input className={inputCls} type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} required /></Field>
-            <Btn type="submit" variant="teal">Cambiar contraseña</Btn>
-          </form>
-        )}
-      </Card>
-
-      <Card>
-        <p className="mb-2 font-black text-night">Ayuda</p>
-        <div className="space-y-2">
-          <Btn variant="teal" className="w-full" onClick={() => onShowTutorial?.()}>📖 Ver tutorial</Btn>
-          {isNative() && (
-            <Btn variant="ghost" className="w-full" onClick={() => onShowPermissions?.()}>🔐 Dar todos los permisos</Btn>
-          )}
-          {/* Administración: el Admin ya no es pestaña fija; se entra
-              desde aquí o desde el menú Más (solo el dueño). */}
-          {profile.is_admin === true && onGoAdmin && (
-            <Btn variant="dark" className="w-full" onClick={onGoAdmin}>🛠️ Administración</Btn>
+        <div className="mt-4 border-t border-base-300 pt-3">
+          <button className="font-semibold text-base-content underline" onClick={() => setShowPw(!showPw)}>
+            Cambiar mi contraseña
+          </button>
+          {showPw && (
+            <form onSubmit={changePw} className="mt-3 space-y-2">
+              <Field label="Contraseña actual"><input className={inputCls} type="password" value={currentPw} onChange={(e) => setCurrentPw(e.target.value)} required /></Field>
+              <Field label="Contraseña nueva"><input className={inputCls} type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} required /></Field>
+              <PulsoBtn type="submit" variant="teal">Cambiar contraseña</PulsoBtn>
+            </form>
           )}
         </div>
-        <p className="mt-2 text-xs text-slate-500">
-          El tutorial y los permisos solo salen solos la primera vez; desde aquí los puedes volver a abrir cuando quieras.
-        </p>
-      </Card>
+      </PulsoCard>
 
+      {/* Fallos de sincronización: se conservan tal cual, solo piel. */}
       {failedOps.length > 0 && (
-        <Card>
-          <p className="mb-1 font-black text-night">⚠️ No se pudieron subir ({failedOps.length})</p>
-          <p className="mb-2 text-xs text-slate-500">
+        <PulsoCard>
+          <SectionTitle className="mb-1">⚠️ No se pudieron subir ({failedOps.length})</SectionTitle>
+          <p className="mb-2 text-xs text-base-content/70">
             Estas cosas fallaron 3 veces al subir a la nube por un motivo que no es tu internet. No se perdieron del teléfono, pero no están en tu cuenta. Revisa el motivo y descarta las que ya no importen.
           </p>
           <ul className="space-y-2">
             {failedOps.map((f) => (
-              <li key={`${f.kind}-${f.failedAt}`} className="rounded-xl bg-red-50 p-2">
-                <p className="text-sm font-bold text-red-800">{FAILED_KIND_LABEL[f.kind] || f.kind}</p>
+              <li key={`${f.kind}-${f.failedAt}`} className="rounded-xl bg-error/10 p-2">
+                <p className="text-sm font-bold text-red-700">{FAILED_KIND_LABEL[f.kind] || f.kind}</p>
                 <p className="break-words text-xs text-red-700">{f.error}</p>
                 <button
-                  className="mt-1 text-xs font-bold text-red-600 underline"
+                  className="mt-1 text-xs font-bold text-red-700 underline"
                   onClick={() => {
                     clearFailedOp(f.id, f.failedAt)
                     setFailedOps(listFailedOps())
@@ -278,10 +299,51 @@ export default function ProfileTab({ user, profile, posts, onRefresh, onSignOut,
               </li>
             ))}
           </ul>
-        </Card>
+        </PulsoCard>
       )}
 
-      <Btn variant="ghost" className="w-full" onClick={async () => { await signOut(); onSignOut() }}>Cerrar sesión</Btn>
+      {/* (5) Ayuda y sesión: filas con separadores, no botones gigantes apilados */}
+      <PulsoCard>
+        <SectionTitle className="mb-1">Ayuda y sesión</SectionTitle>
+        <ul className="divide-y divide-base-300">
+          <li>
+            <button className="flex w-full items-center justify-between py-3 text-left font-semibold" onClick={() => onShowTutorial?.()}>
+              <span>📖 Ver tutorial</span>
+              <span className="text-base-content/40">›</span>
+            </button>
+          </li>
+          {isNative() && (
+            <li>
+              <button className="flex w-full items-center justify-between py-3 text-left font-semibold" onClick={() => onShowPermissions?.()}>
+                <span>🔐 Dar todos los permisos</span>
+                <span className="text-base-content/40">›</span>
+              </button>
+            </li>
+          )}
+          {/* Administración: el Admin ya no es pestaña fija; se entra
+              desde aquí (solo el dueño). No hay contenido embebido. */}
+          {profile.is_admin === true && onGoAdmin && (
+            <li>
+              <button className="flex w-full items-center justify-between py-3 text-left font-semibold" onClick={onGoAdmin}>
+                <span>🛠️ Administración</span>
+                <span className="text-base-content/40">›</span>
+              </button>
+            </li>
+          )}
+          <li>
+            <button
+              className="flex w-full items-center justify-between py-3 text-left font-semibold text-red-700"
+              onClick={async () => { await signOut(); onSignOut() }}
+            >
+              <span>Cerrar sesión</span>
+              <span className="text-base-content/40">›</span>
+            </button>
+          </li>
+        </ul>
+        <p className="mt-2 text-xs text-base-content/70">
+          El tutorial y los permisos solo salen solos la primera vez; desde aquí los puedes volver a abrir cuando quieras.
+        </p>
+      </PulsoCard>
     </div>
   )
 }

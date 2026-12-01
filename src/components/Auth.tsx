@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { resetPassword, setNewPasswordLocal, signIn, signUp } from '../lib/store'
 import { mode } from '../lib/store'
 import Logo from './Logo'
-import { Btn, Card, Field, inputCls } from './ui'
+import { PulsoBtn, PulsoCard, Field, inputCls } from './ui'
 
 // Foto libre (Unsplash, verificada 200): corredora al amanecer.
 const HERO_IMG = 'https://images.unsplash.com/photo-1552674605-db6ffd4facb5?w=1200&q=80&auto=format&fit=crop'
@@ -95,14 +95,14 @@ export default function Auth({ onDone, onGuest, initialView }: { onDone: () => v
 
       {/* Tarjeta de acceso, pegada al hero, sin vacío */}
       <div className="px-4">
-        <Card className="-mt-5">
+        <PulsoCard className="-mt-5">
           <div className="mb-1 flex items-center justify-between">
             <h2 className="text-xl font-black text-night">
               {view === 'login' ? 'Entra a tu cuenta' : view === 'register' ? 'Crea tu cuenta' : 'Recupera tu cuenta'}
             </h2>
-            <span className="rounded-full bg-pulso/10 px-2.5 py-1 text-xs font-bold text-pulso-dark">Cancún 🌊</span>
+            <span className="rounded-full bg-pulso/10 px-2.5 py-1 text-xs font-bold text-base-content">Cancún 🌊</span>
           </div>
-          <p className="mb-4 text-sm text-slate-500">
+          <p className="mb-4 text-sm text-base-content/70">
             {view === 'login'
               ? 'Tu semana, tus sesiones y tu racha te están esperando.'
               : view === 'register'
@@ -143,17 +143,17 @@ export default function Auth({ onDone, onGuest, initialView }: { onDone: () => v
                 </button>
               </div>
             )}
-            <Btn type="submit" variant="coral" disabled={busy} className="w-full py-3 text-base">
+            <PulsoBtn type="submit" variant="coral" disabled={busy} className="w-full py-3 text-base">
               {busy ? 'Espera…' : view === 'login' ? 'Entrar a PULSO →' : view === 'register' ? 'Crear mi cuenta' : 'Enviar recuperación'}
-            </Btn>
+            </PulsoBtn>
           </form>
 
           {view === 'recover' && mode === 'local' && (
-            <form onSubmit={localRecover} className="mt-3 space-y-3 border-t border-slate-100 pt-3">
+            <form onSubmit={localRecover} className="mt-3 space-y-3 border-t border-base-300 pt-3">
               <Field label="Contraseña nueva (solo modo local)">
                 <input className={inputCls} type={show ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} required placeholder="Mínimo 6 caracteres" />
               </Field>
-              <Btn type="submit" variant="teal" className="w-full">Poner contraseña nueva y entrar</Btn>
+              <PulsoBtn type="submit" variant="teal" className="w-full">Poner contraseña nueva y entrar</PulsoBtn>
             </form>
           )}
 
@@ -163,13 +163,13 @@ export default function Auth({ onDone, onGuest, initialView }: { onDone: () => v
                 <button className="block w-full font-semibold text-teal-dark underline" onClick={() => { setView('recover'); setErr(''); setMsg('') }}>
                   ¿No entra tu contraseña? Recupera tu cuenta
                 </button>
-                <button className="block w-full text-slate-600 underline" onClick={() => setView('register')}>
+                <button className="block w-full text-base-content/70 underline" onClick={() => setView('register')}>
                   ¿No tienes cuenta? Crea una
                 </button>
               </>
             )}
             {view !== 'login' && (
-              <button className="block w-full text-slate-600 underline" onClick={() => setView('login')}>
+              <button className="block w-full text-base-content/70 underline" onClick={() => setView('login')}>
                 Ya tengo cuenta, entrar
               </button>
             )}
@@ -182,19 +182,19 @@ export default function Auth({ onDone, onGuest, initialView }: { onDone: () => v
             <button
               type="button"
               onClick={onGuest}
-              className="mt-4 block w-full rounded-2xl bg-white py-3 text-base font-black text-teal-dark shadow-sm"
+              className="mt-4 block w-full rounded-2xl bg-base-200 py-3 text-base font-black text-teal-dark shadow-sm"
             >
               👀 Explorar sin cuenta
             </button>
           )}
-        </Card>
+        </PulsoCard>
 
         <div className="mt-4 flex items-center justify-center gap-4 text-center">
           <p className="text-xs font-bold text-night">🏃 Sesiones cada semana</p>
           <p className="text-xs font-bold text-night">🏅 Retos y rachas</p>
           <p className="text-xs font-bold text-night">🤝 Con quién entrenar</p>
         </div>
-        <p className="mt-4 text-center text-xs leading-relaxed text-slate-500">
+        <p className="mt-4 text-center text-xs leading-relaxed text-base-content/70">
           Al crear tu cuenta aceptas que tu nombre, deportes y zona se vean para encontrar compañero. Tu correo nunca se muestra a otros.
           {mode === 'local' && ' · Modo local (demo): cuentas solo en este teléfono.'}
         </p>

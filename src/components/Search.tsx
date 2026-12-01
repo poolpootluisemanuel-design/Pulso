@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type MutableRefObject } from 'react'
 import type { Post, Profile } from '../lib/types'
 import { LEVELS, SPORTS, ZONES } from '../lib/types'
-import { Card, Empty, Tag, selectCls } from './ui'
+import { PulsoCard, Empty, Tag, Avatar, selectCls } from './ui'
 import PublicProfile from './PublicProfile'
 
 /** Lo que Search expone a App para el botón atrás (T3.1): si hay un
@@ -14,7 +14,7 @@ export interface SearchBackHandle {
   closeSubview: () => void
 }
 
-export default function Search({ profiles, meId, posts, backButtonRef }: { profiles: Profile[]; meId: string; posts: Post[]; backButtonRef?: MutableRefObject<SearchBackHandle | null> }) {
+export default function Search({ profiles, meId, posts, backButtonRef, gpsActive = false }: { profiles: Profile[]; meId: string; posts: Post[]; backButtonRef?: MutableRefObject<SearchBackHandle | null>; /** Grabación GPS activa: la hoja PublicProfile sube 52 px (Fase 5, 6b). */ gpsActive?: boolean }) {
   const [sport, setSport] = useState('')
   const [level, setLevel] = useState('')
   const [zone, setZone] = useState('')
@@ -48,8 +48,8 @@ export default function Search({ profiles, meId, posts, backButtonRef }: { profi
 
   return (
     <div className="space-y-4">
-      <h2 className="text-2xl font-black text-teal-dark">Buscar compañero</h2>
-      <Card>
+      <h2 className="text-2xl font-black text-base-content">Buscar compañero</h2>
+      <PulsoCard>
         <div className="grid grid-cols-2 gap-2">
           <select className={selectCls} value={sport} onChange={(e) => setSport(e.target.value)}>
             <option value="">Deporte</option>
@@ -69,36 +69,34 @@ export default function Search({ profiles, meId, posts, backButtonRef }: { profi
           </select>
         </div>
         {(sport || level || zone || day) && (
-          <button className="mt-2 text-sm text-slate-500 underline" onClick={() => { setSport(''); setLevel(''); setZone(''); setDay('') }}>
+          <button className="mt-2 text-sm text-base-content/70 underline" onClick={() => { setSport(''); setLevel(''); setZone(''); setDay('') }}>
             Limpiar filtros
           </button>
         )}
-      </Card>
+      </PulsoCard>
 
       {results.length === 0 ? <Empty text="Nadie coincide con esos filtros todavía. Prueba quitar un filtro o invita a alguien a crear su cuenta." /> : (
         <div className="space-y-2">
           {results.map((p) => (
-            <Card key={p.id}>
+            <PulsoCard key={p.id}>
               <button
                 type="button"
                 className="flex w-full items-center gap-3 text-left"
                 onClick={() => setViewProfile(p)}
                 title={`Ver perfil de ${p.name}`}
               >
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-night text-xl font-black text-white">
-                  {p.name.slice(0, 1).toUpperCase()}
-                </div>
+                <Avatar name={p.name} size={48} />
                 <div className="min-w-0 flex-1">
-                  <p className="font-bold">{p.name}{p.beginner ? ' · 🌱 Principiante' : ''}</p>
-                  <p className="truncate text-sm text-slate-600">{p.zone}{p.bio ? ` · ${p.bio}` : ''}</p>
+                  <p className="font-bold text-base-content">{p.name}{p.beginner ? ' · 🌱 Principiante' : ''}</p>
+                  <p className="truncate text-sm text-base-content/70">{p.zone}{p.bio ? ` · ${p.bio}` : ''}</p>
                   <div className="mt-1 flex flex-wrap gap-1">
                     {p.sports.map((s) => <Tag key={s.sport}>{s.sport} · {s.level}</Tag>)}
                   </div>
-                  {p.availability.length > 0 && <p className="mt-1 text-xs text-slate-500">Disponible: {p.availability.join(', ')}</p>}
+                  {p.availability.length > 0 && <p className="mt-1 text-xs text-base-content/60">Disponible: {p.availability.join(', ')}</p>}
                 </div>
-                <span className="shrink-0 text-lg text-slate-400">›</span>
+                <span className="shrink-0 text-lg text-base-content/40">›</span>
               </button>
-            </Card>
+            </PulsoCard>
           ))}
         </div>
       )}
@@ -107,6 +105,7 @@ export default function Search({ profiles, meId, posts, backButtonRef }: { profi
           profile={viewProfile}
           posts={posts.filter((post) => post.profile_id === viewProfile.id)}
           onClose={() => setViewProfile(null)}
+          gpsActive={gpsActive}
         />
       )}
     </div>

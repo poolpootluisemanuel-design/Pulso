@@ -15,7 +15,7 @@ import { coachStats, getCoachProfile, isCoach, listCoachSessions, listCoachStude
 import type { CoachStats, CoachStudent } from '../lib/coachMode'
 import { listRsvps } from '../lib/store'
 import { formatDate, weekdayName } from '../lib/utils'
-import { Btn, Card, Empty, Field, inputCls, Tag } from './ui'
+import { Avatar, PulsoBtn, PulsoCard, Empty, Field, SectionTitle, inputCls, Tag } from './ui'
 
 export default function CoachPanel({ profile, onCreateSession }: { profile: Profile; onCreateSession: () => void }) {
   const [coach, setCoach] = useState(() => isCoach(profile))
@@ -94,7 +94,7 @@ export default function CoachPanel({ profile, onCreateSession }: { profile: Prof
   // ---- No es coach todavía: tarjeta para activar el modo ----
   if (!coach) {
     return (
-      <Card className="bg-night">
+      <PulsoCard className="bg-night">
         <p className="text-lg font-black text-white">🏅 ¿Eres coach?</p>
         <p className="mt-1 text-sm text-white/70">
           Activa el modo coach para crear clases, ver quién se apunta a cada una y llevar tus números. Sin pagos: tus
@@ -117,23 +117,23 @@ export default function CoachPanel({ profile, onCreateSession }: { profile: Prof
               placeholder="Ej. 5 años dando clases en Cancún…"
             />
           </Field>
-          {err && <p className="rounded-xl bg-red-50 p-2 text-sm text-red-700">{err}</p>}
-          {msg && <p className="rounded-xl bg-teal/10 p-2 text-sm text-teal-dark">{msg}</p>}
-          <Btn type="submit" variant="coral" className="w-full">
+          {err && <p role="alert" className="alert alert-error rounded-3xl text-sm shadow-md">{err}</p>}
+          {msg && <p role="alert" className="alert alert-success rounded-3xl text-sm shadow-md">{msg}</p>}
+          <PulsoBtn type="submit" variant="coral" className="w-full">
             Activar modo coach
-          </Btn>
+          </PulsoBtn>
         </form>
         <p className="mt-2 text-xs text-white/50">
           Esto no es el entrenador IA (ese arma tu plan semanal). Aquí eres tú el coach, con alumnos reales.
         </p>
-      </Card>
+      </PulsoCard>
     )
   }
 
   // ---- Es coach: estadísticas, alumnos, sesiones y crear clase ----
   return (
     <div className="space-y-4">
-      <Card className="bg-night">
+      <PulsoCard className="bg-night">
         <div className="flex items-start justify-between gap-2">
           <div>
             <p className="text-lg font-black text-white">🏅 Panel de coach</p>
@@ -142,7 +142,7 @@ export default function CoachPanel({ profile, onCreateSession }: { profile: Prof
               {experience ? ` · ${experience}` : ''}
             </p>
           </div>
-          <span className="shrink-0 rounded-full bg-teal px-2.5 py-1 text-xs font-black text-white">COACH</span>
+          <span className="shrink-0 rounded-full bg-pulso px-2.5 py-1 text-xs font-black text-night">COACH</span>
         </div>
         <div className="mt-3 grid grid-cols-3 gap-2 text-center">
           <div className="rounded-2xl bg-white/10 p-3">
@@ -158,29 +158,27 @@ export default function CoachPanel({ profile, onCreateSession }: { profile: Prof
             <p className="text-xs font-bold text-white/70">Próximas</p>
           </div>
         </div>
-        <Btn variant="coral" className="mt-3 w-full" onClick={onCreateSession}>
+        <PulsoBtn variant="coral" className="mt-3 w-full" onClick={onCreateSession}>
           + Crear clase / sesión
-        </Btn>
-        {msg && <p className="mt-2 rounded-xl bg-teal/10 p-2 text-sm text-teal-dark">{msg}</p>}
-        {err && <p className="mt-2 rounded-xl bg-red-50 p-2 text-sm text-red-700">{err}</p>}
-      </Card>
+        </PulsoBtn>
+        {msg && <p role="alert" className="alert alert-success mt-2 rounded-3xl text-sm shadow-md">{msg}</p>}
+        {err && <p role="alert" className="alert alert-error mt-2 rounded-3xl text-sm shadow-md">{err}</p>}
+      </PulsoCard>
 
-      <Card>
-        <p className="mb-2 font-black text-night">Mis alumnos ({students.length})</p>
+      <PulsoCard>
+        <SectionTitle className="mb-2">Mis alumnos ({students.length})</SectionTitle>
         {loading ? (
-          <p className="py-4 text-center text-sm text-slate-500">Cargando…</p>
+          <p className="py-4 text-center text-sm text-base-content/70">Cargando…</p>
         ) : students.length === 0 ? (
           <Empty text="Todavía no hay alumnos confirmados en tus sesiones. Crea una clase y comparte el enlace con tu grupo." />
         ) : (
           <ul className="space-y-2">
             {students.map((st) => (
-              <li key={st.profileId} className="flex items-start gap-3 rounded-2xl bg-night-50 p-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-teal text-lg font-black text-white">
-                  {st.name.slice(0, 1).toUpperCase()}
-                </div>
+              <li key={st.profileId} className="flex items-start gap-3 rounded-2xl bg-base-200 p-3">
+                <Avatar name={st.name} size={36} />
                 <div className="min-w-0">
-                  <p className="font-bold text-night">{st.name}</p>
-                  <p className="text-sm text-slate-600">
+                  <p className="font-bold text-base-content">{st.name}</p>
+                  <p className="text-sm text-base-content/70">
                     Va a {st.sessionsCount} {st.sessionsCount === 1 ? 'sesión' : 'sesiones'}: {st.sessionTitles.join(' · ')}
                   </p>
                 </div>
@@ -188,36 +186,36 @@ export default function CoachPanel({ profile, onCreateSession }: { profile: Prof
             ))}
           </ul>
         )}
-      </Card>
+      </PulsoCard>
 
-      <Card>
-        <p className="mb-2 font-black text-night">Mis sesiones ({sessions.length})</p>
+      <PulsoCard>
+        <SectionTitle className="mb-2">Mis sesiones ({sessions.length})</SectionTitle>
         {loading ? (
-          <p className="py-4 text-center text-sm text-slate-500">Cargando…</p>
+          <p className="py-4 text-center text-sm text-base-content/70">Cargando…</p>
         ) : sessions.length === 0 ? (
           <Empty text="No has creado sesiones todavía. Toca «Crear clase / sesión» para armar la primera." />
         ) : (
           <ul className="space-y-2">
             {sessions.map((s) => (
-              <li key={s.id} className="rounded-2xl bg-night-50 p-3">
+              <li key={s.id} className="rounded-2xl bg-base-200 p-3">
                 <div className="flex flex-wrap gap-2">
                   <Tag>{s.sport}</Tag>
                   <Tag>{s.level}</Tag>
                 </div>
-                <p className="mt-1 font-bold text-night">{s.title}</p>
-                <p className="text-sm text-slate-600">
+                <p className="mt-1 font-bold text-base-content">{s.title}</p>
+                <p className="text-sm text-base-content/70">
                   {weekdayName(s.date)} {formatDate(s.date)} · {s.time} · {s.place}
                 </p>
-                <p className="text-sm text-slate-500">
+                <p className="text-sm text-base-content/70">
                   Confirmados {confirmedBySession[s.id] ?? 0}/{s.capacity}
                 </p>
               </li>
             ))}
           </ul>
         )}
-      </Card>
+      </PulsoCard>
 
-      <button className="w-full text-center text-sm text-slate-500 underline" onClick={deactivate}>
+      <button className="w-full text-center text-sm text-base-content/70 underline" onClick={deactivate}>
         Dejar el modo coach
       </button>
     </div>

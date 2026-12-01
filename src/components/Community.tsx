@@ -1,10 +1,10 @@
-import { useState } from 'react'
-import type { Business, Post, Profile, Workout } from '../lib/types'
+import { useEffect, useState, type MutableRefObject } from 'react'
+import type { Post, Profile, Workout } from '../lib/types'
 import { createPost, getProfile } from '../lib/store'
-import { parseRoutePost } from '../lib/routeShare'
-import { Btn, Card, Empty, inputCls } from './ui'
+import { Avatar, ChipToggle, PulsoBtn, PulsoCard, Empty, inputCls } from './ui'
 import PublicProfile from './PublicProfile'
-import WorkoutPostCard from './WorkoutPostCard'
+import ActivityCard from './ActivityCard'
+import type { SearchBackHandle } from './Search'
 
 // Grupos por deporte (chips arriba del feed): filtran las
 // publicaciones que mencionan ese deporte. Las publicaciones no
@@ -21,7 +21,24 @@ const GROUP_SPORTS: { label: string; words: string[] }[] = [
   { label: 'Gym', words: ['gym', 'gimnasio'] },
 ]
 
-export default function Community({ profile, posts, workouts, businesses, onRefresh, guest = false, onNeedAccount }: { profile: Profile; posts: Post[]; workouts: Workout[]; businesses: Business[]; onRefresh: () => void; guest?: boolean; onNeedAccount?: () => void }) {
+export interface CommunityFeedProps {
+  profile: Profile
+  posts: Post[]
+  workouts: Workout[]
+  onRefresh: () => void
+  guest?: boolean
+  onNeedAccount?: () => void
+  /** Botón atrás (patrón ref de Search, spec §3.4): si hay un perfil
+   *  abierto en el feed, atrás lo cierra antes de salir de la vista. */
+  backButtonRef?: MutableRefObject<SearchBackHandle | null>
+  /** Grabación GPS activa: la hoja PublicProfile sube 52 px (Fase 5, 6b). */
+  gpsActive?: boolean
+}
+
+/** El feed de la comunidad (composer + filtro por deporte +
+ *  ActivityCard): vive en Inicio desde la Fase 2 (D3) y es el mismo
+ *  componente que usaba la sub-vista «Publicaciones» de Comunidad. */
+export function CommunityFeed({ profile, posts, workouts, onRefresh, guest = false, onNeedAccount, backButtonRef, gpsActive = false }: CommunityFeedProps) {
   const [text, setText] = useState('')
   const [err, setErr] = useState('')
   // Grupo seleccionado: 'Todos' o un deporte. Filtra el feed por
@@ -33,6 +50,17 @@ export default function Community({ profile, posts, workouts, businesses, onRefr
   // lo mínimo que trae la publicación (nombre).
   const [viewProfile, setViewProfile] = useState<Profile | null>(null)
   const [viewLoading, setViewLoading] = useState(false)
+
+  // Botón atrás: avisar a App si hay perfil abierto y exponer cómo
+  // cerrarlo sin desmontar el feed (mismo patrón que Search).
+  useEffect(() => {
+    if (!backButtonRef) return
+    backButtonRef.current = {
+      hasSubview: viewProfile !== null,
+      closeSubview: () => setViewProfile(null),
+    }
+    return () => { backButtonRef.current = null }
+  }, [viewProfile, backButtonRef])
 
   async function openAuthor(p: Post) {
     setViewLoading(true)
@@ -65,83 +93,42 @@ export default function Community({ profile, posts, workouts, businesses, onRefr
       })
 
   return (
-    <div className="space-y-4">
-      <h2 className="text-2xl font-black text-teal-dark">Comunidad</h2>
-
-      {/* Grupos por deporte */}
-      <div className="flex flex-wrap gap-2">
-        {['Todos', ...GROUP_SPORTS.map((g) => g.label)].map((g) => (
-          <button
-            key={g}
-            type="button"
-            onClick={() => setGroup(g)}
-            className={`rounded-full px-3 py-1.5 text-sm font-semibold ${group === g ? 'bg-pulso text-night' : 'bg-white text-slate-600 shadow-sm'}`}
-          >
-            {g}
-          </button>
-        ))}
-      </div>
-
-      <Card>
+    <div className="space-y-2">
+      {/* Composer arriba del feed, con avatar propio. */}
+      <PulsoCard>
         <form onSubmit={publish} className="space-y-2">
-          <textarea className={`${inputCls} resize-none`} rows={3} value={text}
-            onChange={(e) => setText(e.target.value)} placeholder="¿Qué entrenaste hoy?" />
-          {err && <p className="text-sm text-red-600">{err}</p>}
-          <Btn type="submit" variant="teal" className="w-full">Publicar</Btn>
+          <div className="flex items-start gap-2">
+            <Avatar name={profile.name} size={48} />
+            <textarea className={`${inputCls} resize-none border-base-300`} rows={3} value={text}
+              onChange={(e) => setText(e.target.value)} placeholder="¿Qué entrenaste hoy?" />
+          </div>
+          {err && <p className="text-sm text-error">{err}</p>}
+          <PulsoBtn type="submit" variant="coral" className="w-full">Publicar</PulsoBtn>
           {guest && (
-            <p className="text-center text-xs font-semibold text-slate-500">
+            <p className="text-center text-xs font-semibold text-base-content/70">
               Para publicar, crea tu cuenta gratis.
             </p>
           )}
         </form>
-      </Card>
+      </PulsoCard>
+
+      {/* Grupos por deporte: píldoras horizontales con scroll. */}
+      <div className="flex gap-2 overflow-x-auto pb-1">
+        {['Todos', ...GROUP_SPORTS.map((g) => g.label)].map((g) => (
+          <ChipToggle key={g} selected={group === g} onClick={() => setGroup(g)} className="shrink-0">
+            {g}
+          </ChipToggle>
+        ))}
+      </div>
 
       {visiblePosts.length === 0 ? <Empty text={group === 'Todos' ? 'Aún no hay publicaciones. Sé el primero en saludar.' : `Aún no hay publicaciones en ${group}. Sé el primero en publicar de este deporte.`} /> : (
         <div className="space-y-2">
-          {visiblePosts.map((p) => {
-            // Publicación de recorrido: la primera línea del texto es un
-            // marcador con la ruta codificada (ver routeShare.ts); la UI
-            // lo oculta y dibuja la tarjeta con mapa + números + nota.
-            // Un post normal se ve como siempre.
-            const route = parseRoutePost(p.text)
-            return (
-              <Card key={p.id}>
-                <button
-                  type="button"
-                  className="flex items-center gap-2 text-left"
-                  onClick={() => openAuthor(p)}
-                  title="Ver perfil de esta persona"
-                >
-                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-coral text-base font-black text-night">
-                    {p.author_name.slice(0, 1).toUpperCase()}
-                  </span>
-                  <span>
-                    <span className="font-bold underline decoration-teal/50 underline-offset-2">{p.author_name}</span>
-                    {p.profile_id === profile.id && <span className="ml-1 text-xs font-semibold text-teal-dark">(tú)</span>}
-                    <span className="block text-sm text-slate-600">{new Date(p.created_at).toLocaleString('es-MX')}</span>
-                  </span>
-                </button>
-                {route ? (
-                  <WorkoutPostCard
-                    sport={route.sport}
-                    distanceKm={route.distanceKm}
-                    durationMin={route.durationMin}
-                    steps={route.steps}
-                    // La ruta completa propia si está en este teléfono; si
-                    // no, la polilínea reducida que trae el propio post
-                    // (RLS no deja leer el entrenamiento de otro usuario).
-                    route={workouts.find((w) => w.id === route.workoutId)?.route ?? route.route}
-                    note={route.note || undefined}
-                  />
-                ) : (
-                  <p className="mt-1">{p.text}</p>
-                )}
-              </Card>
-            )
-          })}
+          {visiblePosts.map((p) => (
+            <ActivityCard key={p.id} post={p} meId={profile.id} workouts={workouts} onOpenAuthor={openAuthor} />
+          ))}
         </div>
       )}
-      {viewLoading && <p className="text-center text-sm text-slate-500">Abriendo perfil…</p>}
+      {viewLoading && <p className="text-center text-sm text-base-content/60">Abriendo perfil…</p>}
       {viewProfile && (
         <PublicProfile
           profile={viewProfile}
@@ -149,22 +136,15 @@ export default function Community({ profile, posts, workouts, businesses, onRefr
           workouts={workouts}
           title={viewProfile.id === profile.id ? 'Tu perfil · así te ven los demás' : undefined}
           onClose={() => setViewProfile(null)}
+          gpsActive={gpsActive}
         />
-      )}
-
-      <h3 className="pt-2 text-lg font-bold">Negocios locales</h3>
-      <p className="text-sm text-slate-500">Coaches, gyms y canchas de Cancún y la Riviera Maya. Esta parte crece cuando ya haya usuarios.</p>
-      {businesses.length === 0 ? <Empty text="Aún no hay negocios registrados." /> : (
-        <div className="space-y-2">
-          {businesses.map((b) => (
-            <Card key={b.id}>
-              <p className="font-bold">{b.name}</p>
-              <p className="text-sm text-slate-600">{b.kind} · {b.zone}</p>
-              <p className="mt-1 text-sm">{b.description}</p>
-            </Card>
-          ))}
-        </div>
       )}
     </div>
   )
 }
+
+// Fase 5 (D4): el `export default Community` muerto se borra —
+// nadie lo importa (la sub-vista «Publicaciones» desapareció en
+// Fase 2, D3) y su sección «Negocios locales» duplicaba
+// Businesses.tsx. El CommunityFeed nombrado SE CONSERVA: es el
+// feed de Inicio.

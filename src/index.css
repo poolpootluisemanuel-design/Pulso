@@ -9,27 +9,32 @@
   themes: false;
 }
 
-/* Tema por defecto fuera de Entrenar (T2.2): se aplica en :root
-   (sin data-theme) y es CLARO siempre, no sigue al sistema. Es la
-   misma paleta cálida de `pulso` pero con base-100 BLANCA para que
-   el `Card` fuera de Entrenar siga blanco como antes de T2.1 y sus
-   hijos con colores fijos claros se lean (text-night, text-slate-600,
-   text-teal-dark). Dentro de Entrenar manda data-theme="pulso" /
-   "pulso-dark" (Train.tsx), que tiene más especificidad que
-   :where(:root), así que el tema oscuro de Entrenar sigue intacto. */
+/* Tema por defecto fuera de Entrenar (T2.2, alineado en Fase 1 a
+   los valores de `pulso`, spec §3.1 / D1 marfil): se aplica en :root
+   (sin data-theme) y es CLARO siempre, no sigue al sistema. Antes
+   era base-100 BLANCA; ahora es marfil #FFF9F0 como `pulso`, para
+   que no haya dos claros distintos. Dentro de Entrenar manda
+   data-theme="pulso" / "pulso-dark" (Train.tsx), que tiene más
+   especificidad que :where(:root), así que el tema oscuro de
+   Entrenar sigue intacto. `pulso-app` se conserva como tema por
+   defecto alineado (lo usan las pantallas que se renderizan antes
+   de que App ponga data-theme="pulso" en su raíz). */
 @plugin "daisyui/theme" {
   name: "pulso-app";
   default: true;
   prefersdark: false;
   color-scheme: light;
-  --color-base-100: #FFFFFF;
-  --color-base-200: #FFF9F0;
+  --color-base-100: #FFF9F0;
+  --color-base-200: #FFF3E2;
   --color-base-300: #FFE3CB;
   --color-base-content: #3A2E35;
   --color-primary: #E56B8C;
   --color-primary-content: #FFFFFF;
   --color-secondary: #B07CC6;
-  --color-secondary-content: #FFFFFF;
+  /* Fase 1 (spec §8 riesgo 1): texto OSCURO sobre lila. Con blanco
+     era 3.21:1 (ilegible en texto normal); con #2E1A3D es 4.92:1
+     (pasa AA, ≥4.5:1). */
+  --color-secondary-content: #2E1A3D;
   --color-accent: #F5A65B;
   --color-accent-content: #4A2E12;
   --color-neutral: #4A3B44;
@@ -50,11 +55,12 @@
 /* Temas PULSO para DaisyUI 5 (T2, copiados exactos de la maqueta
    `pulso-entrenar-maqueta-tailwind-daisyui`): paleta cálida pastel
    de Luis — marfil #FFF9F0, rosa #F2A7B8, lila #D9B8E6,
-   albaricoque #FFD9B8, menta #CDE8C5. Solo Entrenar pone
-   data-theme="pulso" / "pulso-dark" en su raíz (Train.tsx); el
-   resto de la app no usa estos temas. Los componentes DaisyUI
-   (btn, stats, badge, toggle, alert...) dentro de Entrenar leen
-   estas variables y cambian con el interruptor de la pantalla. */
+   albaricoque #FFD9B8, menta #CDE8C5. Fase 1: `pulso` es el tema
+   global (App.tsx pone data-theme="pulso" en su raíz); el
+   contenedor de Train conserva su propio data-theme="pulso" /
+   "pulso-dark" (Train.tsx) y por eso su interruptor sigue
+   funcionando solo dentro de Entrenar. Los componentes DaisyUI
+   (btn, stats, badge, toggle, alert...) leen estas variables. */
 @plugin "daisyui/theme" {
   name: "pulso";
   --color-base-100: #FFF9F0;
@@ -64,7 +70,10 @@
   --color-primary: #E56B8C;
   --color-primary-content: #FFFFFF;
   --color-secondary: #B07CC6;
-  --color-secondary-content: #FFFFFF;
+  /* Fase 1 (spec §8 riesgo 1): texto OSCURO sobre lila, igual que
+     `pulso-dark` y que `pulso-app`. Con blanco era 3.21:1; con
+     #2E1A3D es 4.92:1 (pasa AA). */
+  --color-secondary-content: #2E1A3D;
   --color-accent: #F5A65B;
   --color-accent-content: #4A2E12;
   --color-neutral: #4A3B44;
@@ -189,6 +198,10 @@ input, select, textarea { font-size: 16px; }
 /* Hojas flotantes (tutorial / permisos): se anclan encima del muelle
    de música y dejan la navegación y la música visibles y sin tapar. */
 .pulso-sheet-bottom { bottom: calc(var(--pulso-nav-h) + var(--pulso-music-h) + env(safe-area-inset-bottom, 0px) + 12px); }
+/* Fase 5 (6b): con grabación GPS activa, la hoja reserva además los
+   52 px de la barrita «● Grabando…», igual que la variante -gps del
+   contenedor del mapa; ninguna hoja tapa la barrita. */
+.pulso-sheet-bottom-gps { bottom: calc(var(--pulso-nav-h) + var(--pulso-music-h) + var(--pulso-gps-h) + env(safe-area-inset-bottom, 0px) + 12px); }
 
 /* El mapa vive dentro de su propio contenedor: sus controles no deben
    tapar el encabezado ni la navegación de la app. */

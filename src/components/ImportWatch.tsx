@@ -16,7 +16,7 @@ import {
 } from '../lib/watchImport'
 import type { WatchSession } from '../lib/watchImport'
 import { formatDate, paceMinKm } from '../lib/utils'
-import { Btn, Card } from './ui'
+import { PulsoBtn, PulsoCard } from './ui'
 
 function timeLabel(iso: string): string {
   const d = new Date(iso)
@@ -97,7 +97,7 @@ export default function ImportWatch({ profile, workouts, onRefresh }: { profile:
   }
 
   return (
-    <Card>
+    <PulsoCard>
       <h3 className="text-lg font-bold text-base-content">⌚ Traer entrenamientos del reloj</h3>
       <p className="mb-3 text-sm text-base-content/70">
         Si corres con Samsung Watch o Garmin, tus entrenamientos llegan solos a PULSO
@@ -110,17 +110,17 @@ export default function ImportWatch({ profile, workouts, onRefresh }: { profile:
         Si no está activado, tus entrenamientos no aparecen aquí aunque el reloj sí los tenga.
       </p>
 
-      <Btn variant="ghost" className="w-full" disabled={loading} onClick={() => void load()}>
+      <PulsoBtn variant="ghost" className="w-full" disabled={loading} onClick={() => void load()}>
         {loading ? 'Buscando en Health Connect…' : '⌚ Buscar entrenamientos del reloj'}
-      </Btn>
+      </PulsoBtn>
 
-      {err && <p className="mt-2 rounded-xl bg-red-50 p-2 text-sm text-red-700">{err}</p>}
-      {msg && <p className="mt-2 rounded-xl bg-teal/10 p-2 text-sm text-base-content/70">{msg}</p>}
+      {err && <p role="alert" className="alert alert-error mt-2 rounded-3xl text-sm shadow-md">{err}</p>}
+      {msg && <p role="alert" className="alert alert-success mt-2 rounded-3xl text-sm shadow-md">{msg}</p>}
 
       {(noHealth || noPermission) && (
-        <Btn variant="ghost" className="mt-2 w-full" onClick={() => void openHealthConnectSettings()}>
+        <PulsoBtn variant="ghost" className="mt-2 w-full" onClick={() => void openHealthConnectSettings()}>
           Abrir ajustes de Health Connect
-        </Btn>
+        </PulsoBtn>
       )}
       {noHealth && (
         <p className="mt-2 text-center text-xs text-base-content/70">
@@ -169,13 +169,13 @@ export default function ImportWatch({ profile, workouts, onRefresh }: { profile:
             </p>
           )}
           <div className="flex gap-2">
-            <Btn variant="ghost" className="flex-1" onClick={() => { setSessions(null); setSelected({}) }}>Cancelar</Btn>
-            <Btn variant="teal" className="flex-1" disabled={saving || selectedCount === 0} onClick={() => void importSelected()}>
+            <PulsoBtn variant="ghost" className="flex-1" onClick={() => { setSessions(null); setSelected({}) }}>Cancelar</PulsoBtn>
+            <PulsoBtn variant="teal" className="flex-1" disabled={saving || selectedCount === 0} onClick={() => void importSelected()}>
               {saving ? 'Guardando…' : `Importar ${selectedCount} al historial`}
-            </Btn>
+            </PulsoBtn>
           </div>
         </div>
       )}
-    </Card>
+    </PulsoCard>
   )
 }

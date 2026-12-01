@@ -13,6 +13,13 @@
 // La hoja flota encima del muelle de música (pulso-sheet-bottom) y el
 // fondo solo cubre hasta ahí: la navegación y la mini-barra de música
 // quedan visibles y sin tapar.
+// Fase 5: pasa a BottomSheet (MapBottomSheet, spec §3.3.4), mismo
+// tirador y z-40 que el resto de hojas. No bloquea: se puede cerrar
+// por backdrop, por «Saltar por ahora» o por «Listo», como antes.
+// Posición en el orden de atrás (spec §3.4 enmendado): hoja
+// abierta — se cierra con atrás antes que el mapa y antes de volver
+// a su pantalla (slot `close-permissions`, patrón ref existente).
+// La lógica de permisos no se toca.
 import { useEffect, useState } from 'react'
 import {
   checkPermissionStates,
@@ -27,7 +34,8 @@ import {
   requestNotifications,
   type PermissionStates,
 } from '../lib/permissions'
-import { Btn } from './ui'
+import { PulsoBtn } from './ui'
+import MapBottomSheet from './MapBottomSheet'
 
 type StepId = 'location' | 'activity' | 'notifications' | 'music' | 'health'
 
@@ -58,7 +66,7 @@ function statusOf(id: StepId, s: PermissionStates): Status {
   }
 }
 
-export default function PermissionsFlow({ onClose }: { onClose: () => void }) {
+export default function PermissionsFlow({ onClose, gpsActive = false }: { onClose: () => void; gpsActive?: boolean }) {
   const [states, setStates] = useState<PermissionStates | null>(null)
   const [busy, setBusy] = useState(false)
   const [runningAll, setRunningAll] = useState(false)
@@ -127,27 +135,33 @@ export default function PermissionsFlow({ onClose }: { onClose: () => void }) {
   const doneCount = states ? STEPS.filter((s) => statusOf(s.id, states) === 'done').length : 0
 
   return (
-    <div className="fixed inset-0 z-40" role="dialog" aria-label="Permisos de PULSO">
+    <div className={`${gpsActive ? 'pulso-sheet-bottom-gps' : 'pulso-sheet-bottom'} fixed inset-x-0 top-0 z-40 mx-auto w-full max-w-2xl`} role="dialog" aria-label="Permisos de PULSO">
       {/* Fondo: cubre hasta encima del muelle de música; la navegación
-          y la mini-barra quedan fuera y visibles. */}
-      <div className="absolute inset-x-0 top-0 bottom-[calc(64px+64px+env(safe-area-inset-bottom,0px)+12px)] bg-night/70" onClick={close} />
-      <div className="pulso-sheet-bottom absolute inset-x-0 mx-auto max-h-[72vh] w-full max-w-2xl overflow-y-auto rounded-t-3xl bg-white p-4 shadow-2xl">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-xl font-black text-night">🔐 Permisos de PULSO</h2>
-            <p className="mt-1 text-sm text-slate-600">
-              Todo en un solo lugar. Cada permiso abre su propio aviso de Android; si uno no te interesa, lo puedes saltar.
-            </p>
+          y la mini-barra quedan fuera y visibles. Tocar fuera cierra. */}
+      <div className="absolute inset-0 bg-night/70" onClick={close} />
+      <MapBottomSheet
+        title="🔐 Permisos de PULSO"
+        count={0}
+        collapsedTitle="🔐 Permisos de PULSO"
+        sheetClassName="bg-base-100"
+        header={(
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-black text-base-content">🔐 Permisos de PULSO</h2>
+              <p className="mt-1 text-sm text-base-content/70">
+                Todo en un solo lugar. Cada permiso abre su propio aviso de Android; si uno no te interesa, lo puedes saltar.
+              </p>
+            </div>
+            <button onClick={close} className="shrink-0 rounded-full bg-night-100 px-3 py-1.5 text-xs font-bold text-teal-dark" aria-label="Cerrar">
+              ✕ Cerrar
+            </button>
           </div>
-          <button onClick={close} className="shrink-0 rounded-full bg-night-100 px-3 py-1.5 text-xs font-bold text-teal-dark" aria-label="Cerrar">
-            ✕ Cerrar
-          </button>
-        </div>
-
-        <div className="mt-3">
-          <Btn variant="coral" className="w-full" onClick={() => void askAll()} disabled={busy || !states}>
+        )}
+      >
+        <div className="mt-2">
+          <PulsoBtn variant="coral" className="w-full" onClick={() => void askAll()} disabled={busy || !states}>
             {runningAll ? '⏳ Pidiendo permisos…' : '✅ Permitir todo'}
-          </Btn>
+          </PulsoBtn>
           {states && (
             <p className="mt-2 text-center text-sm font-bold text-teal-dark">
               {doneCount} de {STEPS.length} permisos listos
@@ -162,14 +176,14 @@ export default function PermissionsFlow({ onClose }: { onClose: () => void }) {
               ? <span className="rounded-full bg-teal/15 px-2.5 py-1 text-xs font-bold text-teal-dark">✓ Listo</span>
               : status === 'denied'
                 ? <span className="rounded-full bg-red-50 px-2.5 py-1 text-xs font-bold text-red-700">✕ Denegado</span>
-                : <span className="rounded-full bg-night-100 px-2.5 py-1 text-xs font-bold text-slate-600">⏳ Falta</span>
+                : <span className="rounded-full bg-night-100 px-2.5 py-1 text-xs font-bold text-base-content/70">⏳ Falta</span>
             return (
-              <div key={step.id} className="rounded-2xl border border-slate-100 bg-night-50 p-3">
+              <div key={step.id} className="rounded-2xl border border-base-300 bg-base-200 p-3">
                 <div className="flex items-center gap-3">
                   <span className="text-2xl">{step.icon}</span>
                   <div className="min-w-0 flex-1">
-                    <p className="font-bold text-night">{step.title}</p>
-                    <p className="text-sm text-slate-600">{step.why}</p>
+                    <p className="font-bold text-base-content">{step.title}</p>
+                    <p className="text-sm text-base-content/70">{step.why}</p>
                   </div>
                   {chip}
                 </div>
@@ -180,28 +194,28 @@ export default function PermissionsFlow({ onClose }: { onClose: () => void }) {
                 )}
                 <div className="mt-2 flex flex-wrap gap-2">
                   {status !== 'done' && (
-                    <Btn variant="teal" onClick={() => void askOne(step.id)} disabled={busy || !states}>
+                    <PulsoBtn variant="teal" onClick={() => void askOne(step.id)} disabled={busy || !states}>
                       Permitir {step.title.toLowerCase()}
-                    </Btn>
+                    </PulsoBtn>
                   )}
                   {step.id === 'location' && states?.location === 'granted' && (
-                    <Btn variant="ghost" onClick={() => void openLocationSettings()} disabled={busy}>
+                    <PulsoBtn variant="ghost" onClick={() => void openLocationSettings()} disabled={busy}>
                       📍 Abrir ajustes de ubicación
-                    </Btn>
+                    </PulsoBtn>
                   )}
                   {step.id === 'health' && states && !states.healthAvailable && (
-                    <Btn variant="ghost" onClick={() => void openHealthSettings()} disabled={busy}>
+                    <PulsoBtn variant="ghost" onClick={() => void openHealthSettings()} disabled={busy}>
                       ❤️ Instalar / abrir Health Connect
-                    </Btn>
+                    </PulsoBtn>
                   )}
                   {status === 'denied' && (
-                    <Btn variant="ghost" onClick={() => void openAppSettings()} disabled={busy}>
+                    <PulsoBtn variant="ghost" onClick={() => void openAppSettings()} disabled={busy}>
                       ⚙️ Ir a Ajustes
-                    </Btn>
+                    </PulsoBtn>
                   )}
                 </div>
                 {step.id === 'health' && states && !states.healthAvailable && (
-                  <p className="mt-2 text-xs text-slate-500">
+                  <p className="mt-2 text-xs text-base-content/70">
                     Health Connect no está en este teléfono. Instálalo desde Play Store y en Samsung Health activa “Sincronizar con Health Connect”.
                   </p>
                 )}
@@ -211,13 +225,13 @@ export default function PermissionsFlow({ onClose }: { onClose: () => void }) {
         </div>
 
         <div className="mt-4 flex gap-2">
-          <Btn variant="ghost" className="flex-1" onClick={close}>Saltar por ahora</Btn>
-          <Btn variant="coral" className="flex-1" onClick={close}>Listo</Btn>
+          <PulsoBtn variant="ghost" className="flex-1" onClick={close}>Saltar por ahora</PulsoBtn>
+          <PulsoBtn variant="coral" className="flex-1" onClick={close}>Listo</PulsoBtn>
         </div>
-        <p className="mt-2 text-center text-xs text-slate-500">
+        <p className="mt-2 text-center text-xs text-base-content/70">
           Puedes cambiar cualquier permiso cuando quieras en Ajustes → PULSO → Permisos, o desde Perfil → “Dar todos los permisos”.
         </p>
-      </div>
+      </MapBottomSheet>
     </div>
   )
 }
