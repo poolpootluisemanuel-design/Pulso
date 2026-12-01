@@ -1,7 +1,7 @@
 import type { MutableRefObject } from 'react'
 import type { Post, Profile, SessionItem, Workout } from '../lib/types'
 import { formatDate, weekdayName } from '../lib/utils'
-import { Avatar, PulsoCard, Empty, SectionTitle, StatRow, Tag } from './ui'
+import { PulsoCard, Empty, SectionTitle, StatRow, Tag } from './ui'
 import TodaySteps from './TodaySteps'
 import { CommunityFeed } from './Community'
 import type { SearchBackHandle } from './Search'
@@ -99,13 +99,13 @@ export default function Home({ profile, sessions, workouts, posts, onRefresh, gu
 
   return (
     <div className="space-y-4">
-      {/* Saludo compacto con avatar (componente Avatar único). */}
+      {/* Saludo sin avatar: el avatar vive en el encabezado de App
+          (botón a Perfil); aquí quedaba duplicado (B4). */}
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs font-bold uppercase tracking-wider text-base-content/70">{profile.zone}</p>
           <h2 className="truncate text-2xl font-black text-base-content">Hola, {profile.name} 👋</h2>
         </div>
-        <Avatar name={profile.name} size={48} />
       </div>
 
       {/* Tu semana (antes dos tarjetas: «Tu semana» + «Esta semana»):

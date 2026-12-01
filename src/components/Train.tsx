@@ -36,7 +36,7 @@ export interface TrainBackHandle {
  *  publicar, resumen, plan del coach, registro manual, historial e
  *  importación. Nada se elimina. El mini reproductor NO se copia
  *  aquí: sigue en el dock de App.tsx, como siempre. */
-export default function Train({ profile, workouts, posts, onRefresh, onActivity, guideRoute, onGuideDone, backButtonRef }: { profile: Profile; workouts: Workout[]; posts: Post[]; onRefresh: () => void; onActivity?: (a: TrainActivity) => void; guideRoute?: RecommendedRoute | null; onGuideDone?: () => void; backButtonRef?: MutableRefObject<TrainBackHandle | null> }) {
+export default function Train({ profile, workouts, posts, onRefresh, onActivity, guideRoute, onGuideDone, backButtonRef, onSavedGoHome }: { profile: Profile; workouts: Workout[]; posts: Post[]; onRefresh: () => void; onActivity?: (a: TrainActivity) => void; guideRoute?: RecommendedRoute | null; onGuideDone?: () => void; backButtonRef?: MutableRefObject<TrainBackHandle | null>; /** A4: al confirmar/cerrar la tarjeta de publicar tras guardar, ir a Inicio (App lo cablea a goTab('inicio')). */ onSavedGoHome?: () => void }) {
   // Tema claro / oscuro SOLO en Entrenar (decisión aprobada): se
   // guarda en localStorage y se aplica con data-theme en la raíz de
   // esta pantalla; los temas "pulso" / "pulso-dark" viven en
@@ -181,8 +181,12 @@ export default function Train({ profile, workouts, posts, onRefresh, onActivity,
               }
               setToPublish(null)
               onRefresh()
+              // A4: tras publicar (o cerrar la tarjeta), ir a Inicio
+              // para que la actividad nueva se vea en el feed y el
+              // contador de entrenamientos suba.
+              onSavedGoHome?.()
             }}
-            onClose={() => setToPublish(null)}
+            onClose={() => { setToPublish(null); onRefresh(); onSavedGoHome?.() }}
           />
         )}
 

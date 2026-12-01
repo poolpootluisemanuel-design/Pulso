@@ -110,7 +110,7 @@ export default function MapBottomSheet({ title, count, children, dock = false, h
       <div
         className={dock
           ? `flex h-full flex-col overflow-hidden rounded-t-3xl shadow-2xl transition-all duration-300 md:rounded-l-3xl md:rounded-tr-none ${sheetClassName ?? 'bg-[#FFF9F0]'}`
-          : `flex flex-col overflow-hidden rounded-t-3xl shadow-2xl transition-all duration-300 ${sheetClassName ?? 'bg-[#FFF9F0]'} ${collapsed ? 'max-h-[76px]' : expanded ? 'max-h-[85%]' : 'max-h-[42%]'}`}
+          : `flex flex-col overflow-hidden rounded-t-3xl shadow-2xl transition-all duration-300 ${sheetClassName ?? 'bg-[#FFF9F0]'} ${collapsed ? 'max-h-[76px]' : expanded ? 'max-h-[85dvh]' : 'max-h-[42dvh]'}`}
       >
         {/* Zona de arrastre: tirador + encabezado (ver arriba). En
             escritorio (dock) el tirador se esconde y el panel es fijo. */}
@@ -163,7 +163,7 @@ export default function MapBottomSheet({ title, count, children, dock = false, h
         </div>
         <div className={dock
           ? `min-h-0 flex-1 overflow-y-auto px-4 pb-3 ${collapsed ? 'hidden md:block' : ''}`
-          : `overflow-y-auto px-4 pb-3 ${collapsed ? 'hidden' : ''}`}
+          : `min-h-0 flex-1 overflow-y-auto px-4 pb-3 ${collapsed ? 'hidden' : ''}`}
         >
           {children}
         </div>

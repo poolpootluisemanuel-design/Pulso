@@ -156,6 +156,9 @@
 }
 
 body { background: #FFF9F0; color: #4A2E28; }
+/* Sora para números y títulos de Grabar (maqueta): si no hay
+   internet, cae a system-ui sin romper nada. */
+.font-sora { font-family: 'Sora', system-ui, "Segoe UI", Roboto, sans-serif; }
 input, select, textarea { font-size: 16px; }
 
 /* Layout fijo inferior + safe-area (Android 15 edge-to-edge: la
@@ -282,3 +285,10 @@ input, select, textarea { font-size: 16px; }
    estado): los controles flotantes de MapView bajan por debajo de la
    pastilla flotante de Sesiones, con el área segura del teléfono. */
 .pulso-map-immersive .pulso-map-controls-top { top: calc(env(safe-area-inset-top, 0px) + 58px); }
+/* B3: la pastilla flotante (← Rutas / 🗺️ zona) crece a dos líneas
+   cuando la zona es «Isla Mujeres» (~64 px) y tapaba los chips de
+   fondo. Solo la columna IZQUIERDA baja a 96 px para librarla; la
+   columna derecha (+/−/Ubicación/2D/Girar) se queda a 58 px. La
+   etiqueta de zona NO lleva nowrap (desbordaría en pantallas
+   angostas). */
+.pulso-map-immersive .pulso-map-controls-left { top: calc(env(safe-area-inset-top, 0px) + 96px); }

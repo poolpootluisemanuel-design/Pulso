@@ -47,6 +47,14 @@ function loadSavedGps(): SavedGps | null {
   }
 }
 
+/** Mediana de una lista (A2: velocidad sostenida, no instantánea). */
+function medianOf(nums: number[]): number {
+  if (nums.length === 0) return 0
+  const sorted = [...nums].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
 /** Grabar con GPS: tiempo, distancia, ritmo, ruta, pausa y reanudar.
  *  Usa la API de geolocalización del navegador. Pide permiso de ubicación:
  *  sin permiso, muestra el mensaje y no graba.
@@ -81,6 +89,60 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
   // reiniciar el watch, el cronómetro ni la ruta.
   const sportRef = useRef(saved?.sport || 'Caminata')
   useEffect(() => { sportRef.current = sport }, [sport])
+  // A1: pantalla Elegir — 4 tarjetas iguales. Sin grabación guardada
+  // y sin haber elegido aún (y sin guía), se muestra Elegir en vez
+  // del tracker; elegir fija el deporte (o auto) y abre la vista de
+  // grabar. Con guía («Recorrer esta ruta») se salta Elegir.
+  const [chosen, setChosen] = useState(!!saved || !!guide)
+  useEffect(() => { if (guide) setChosen(true) }, [guide])
+  // A2: detección automática por velocidad SOSTENIDA (mediana de los
+  // últimos ~20 s de muestras GPS, no instantánea, que es ruidosa).
+  // Mientras detecta (sin deporte confirmado) el filtro usa el tope
+  // más permisivo (Ciclismo, 15 m/s) para no descartar distancia;
+  // al confirmarse un deporte, aplica su tope desde ahí.
+  const [autoMode, setAutoMode] = useState(false)
+  const autoModeRef = useRef(false)
+  const [confirmedSport, setConfirmedSport] = useState<string | null>(null)
+  const confirmedSportRef = useRef<string | null>(null)
+  // Zona de duda 15–20 km/h: la app NO adivina; muestra la caja de
+  // sugerencia y solo cambia al confirmarse con un toque.
+  const [sportSuggestion, setSportSuggestion] = useState<'Ciclismo' | 'Correr' | null>(null)
+  const [suggestKmh, setSuggestKmh] = useState<number | null>(null)
+  const speedSamplesRef = useRef<{ t: number; kmh: number }[]>([])
+  function setAutoModeBoth(v: boolean) {
+    autoModeRef.current = v
+    setAutoMode(v)
+    confirmedSportRef.current = null
+    setConfirmedSport(null)
+    setSportSuggestion(null)
+    setSuggestKmh(null)
+  }
+  // Elegir desde las tarjetas: fija el deporte (o auto, con el
+  // deporte actual como punto de partida) y abre el tracker.
+  function chooseSport(s: string) {
+    setAutoModeBoth(false)
+    setSport(s)
+    setChosen(true)
+  }
+  function chooseAuto() {
+    setAutoModeBoth(true)
+    setChosen(true)
+  }
+  // «Cambiar» en plena grabación pasa a manual: fija el deporte
+  // tocado y apaga la detección (ver changeSport).
+  function manualChangeSport(s: string) {
+    setAutoModeBoth(false)
+    changeSport(s)
+  }
+  function confirmSuggestion(s: 'Ciclismo' | 'Correr') {
+    setSport(s)
+    speedDiscardsRef.current = 0
+    setSpeedWarning(false)
+    confirmedSportRef.current = s
+    setConfirmedSport(s)
+    setSportSuggestion(null)
+    setSuggestKmh(null)
+  }
   // Aviso en vivo por velocidad: el filtro de velocidad descarta en
   // silencio (por diseño), así que la racha de descartes seguidos
   // solo sirve para avisar en pantalla, no para cambiar el filtro.
@@ -132,6 +194,47 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
   // Posición actual aceptada (ya pasó el filtro anti-deriva): es la
   // que usa la navegación guiada, para no dar indicaciones con saltos.
   const [currentPos, setCurrentPos] = useState<Point | null>(saved?.points?.length ? saved.points[saved.points.length - 1] : null)
+  // B2: centro inicial del mapa al abrir Entrenar. Si ya hay posición
+  // (restaurada o del primer fix), se usa ella; si no, se pide UNA
+  // posición única cuando la pantalla se ve por primera vez (no al
+  // arrancar la app: Train vive montado y oculto en otras pestañas,
+  // y pedir GPS ahí sacaría el permiso sin venir a cuento). Solo si
+  // no hay posición se usa CANCUN_CENTER (default de MapView).
+  const [initialCenter, setInitialCenter] = useState<Point | null>(saved?.points?.length ? saved.points[saved.points.length - 1] : null)
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const initialCenterRequestedRef = useRef(false)
+  useEffect(() => {
+    const el = rootRef.current
+    if (!el || initialCenterRequestedRef.current) return
+    if (typeof IntersectionObserver === 'undefined') return
+    const io = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return
+      if (initialCenterRequestedRef.current) return
+      initialCenterRequestedRef.current = true
+      io.disconnect()
+      if (currentPos) { setInitialCenter(currentPos); return }
+      const accept = (p: Point, accuracy: number) => {
+        if (accuracy > 100) return
+        setCurrentPos(p)
+        setInitialCenter(p)
+      }
+      if (isNative()) {
+        void getNativeCurrentPosition().then((p) => { if (p) accept({ lat: p.lat, lng: p.lng }, p.accuracy) }).catch(() => undefined)
+        return
+      }
+      if (!('geolocation' in navigator)) return
+      navigator.geolocation.getCurrentPosition(
+        (pos) => accept({ lat: pos.coords.latitude, lng: pos.coords.longitude }, pos.coords.accuracy),
+        () => undefined,
+        { enableHighAccuracy: true, timeout: 8000 },
+      )
+    })
+    io.observe(el)
+    return () => io.disconnect()
+    // Solo al montar: la posición restaurada ya está en currentPos
+    // del primer render; pedirla otra vez no aporta nada.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   // Navegación guiada: progreso, próximo giro y si te saliste de la ruta.
   const nav = useMemo(
     () => (guide && currentPos ? computeNavigation(currentPos, guide) : null),
@@ -423,6 +526,9 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
   // lógica para web y para nativo; solo cambia de dónde viene la posición.
   function handleFix(next: Point, accuracy: number) {
     const now = Date.now()
+    // Velocidad implícita de este fix (A2: se guarda para la mediana
+    // de velocidad sostenida; solo se registra si el punto se acepta).
+    let fixSpeedMs = 0
     const prev = lastPoint.current
     if (!prev) { lastPoint.current = next; anchorAtRef.current = now; jumpDiscardsRef.current = 0; return }
     const d = haversineKm(prev, next)
@@ -466,7 +572,12 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
     // iniciar y su handleFix es de ese render; con el ref, cambiar de
     // deporte en plena grabación cambia el tope en el siguiente fix.
     const speedMs = (d * 1000) / dtSec
-    const maxSpeedMs = sportRef.current === 'Ciclismo' ? 15 : sportRef.current === 'Correr' ? 6 : 2.5
+    fixSpeedMs = speedMs
+    // A2: mientras se detecta (auto sin deporte confirmado), el tope
+    // es el más permisivo (Ciclismo, 15 m/s) para no descartar
+    // distancia; al confirmarse un deporte, su tope manda desde ahí.
+    const effectiveSport = autoModeRef.current && !confirmedSportRef.current ? 'Ciclismo' : sportRef.current
+    const maxSpeedMs = effectiveSport === 'Ciclismo' ? 15 : effectiveSport === 'Correr' ? 6 : 2.5
     if (speedMs > maxSpeedMs) {
       // Descarte por velocidad, silencioso por diseño... pero se
       // cuenta la racha para avisar en vivo: sin aviso, ir más rápido
@@ -515,6 +626,64 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
     setCurrentPos(next)
     setDistanceKm((km) => km + d)
     setPoints((pts) => [...pts, next])
+    // A2: muestra de velocidad sostenida + detección (solo con fixes
+    // aceptados, nunca con descartes ni saltos de deriva).
+    recordSpeedSample(fixSpeedMs)
+    runAutoDetection()
+  }
+
+  // A2: guarda la velocidad de cada fix aceptado (ventana ~20 s) y
+  // detecta el deporte por su MEDIANA sostenida (≥5 muestras en ≥10 s).
+  // Umbrales: caminata ≤9 km/h, carrera 9–20, ciclismo >20. Zona de
+  // duda 15–20 km/h: NO se adivina, se muestra la caja de sugerencia
+  // y solo cambia al confirmarse con un toque.
+  function recordSpeedSample(speedMs: number) {
+    const now = Date.now()
+    const arr = speedSamplesRef.current.filter((s) => now - s.t <= 20000)
+    arr.push({ t: now, kmh: speedMs * 3.6 })
+    speedSamplesRef.current = arr
+  }
+  function runAutoDetection() {
+    if (!autoModeRef.current) return
+    const now = Date.now()
+    const win = speedSamplesRef.current.filter((s) => now - s.t <= 20000)
+    if (win.length < 5) return
+    if ((win[win.length - 1].t - win[0].t) / 1000 < 10) return
+    const med = medianOf(win.map((s) => s.kmh))
+    if (med <= 9) {
+      if (sportRef.current !== 'Caminata') applyDetectedSport('Caminata')
+      setSportSuggestion(null)
+      setSuggestKmh(null)
+      return
+    }
+    if (med < 15) {
+      if (sportRef.current !== 'Correr') applyDetectedSport('Correr')
+      setSportSuggestion(null)
+      setSuggestKmh(null)
+      return
+    }
+    if (med <= 20) {
+      // Zona de duda: solo se sugiere si aún no hay deporte confirmado
+      // (si ya confirmaste uno, se queda hasta que la mediana salga
+      // clara de la zona).
+      if (!confirmedSportRef.current) {
+        setSportSuggestion(sportRef.current === 'Ciclismo' ? 'Ciclismo' : 'Correr')
+        setSuggestKmh(Math.round(med))
+      }
+      return
+    }
+    if (sportRef.current !== 'Ciclismo') applyDetectedSport('Ciclismo')
+    setSportSuggestion(null)
+    setSuggestKmh(null)
+  }
+  // Cambio de deporte por detección: como changeSport, pero leyendo el
+  // ref (handleFix corre en el watcher, con el render de inicio).
+  function applyDetectedSport(s: string) {
+    setSport(s)
+    speedDiscardsRef.current = 0
+    setSpeedWarning(false)
+    confirmedSportRef.current = s
+    setConfirmedSport(s)
   }
 
   function startWatch(from: Point) {
@@ -625,6 +794,8 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
 
   function start() {
     setError('')
+    // Grabación nueva: la detección automática empieza de cero.
+    speedSamplesRef.current = []
     // Permiso del sensor de pasos: se pide con el toque (gesto del
     // usuario). No bloquea el GPS: si lo niegan, solo no hay pasos.
     if (stepsOn && sport !== 'Ciclismo') void requestMotionPermission()
@@ -685,11 +856,16 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
   const routeMarkers = points.length > 0 ? [
     { key: 'inicio', lat: points[0].lat, lng: points[0].lng, emoji: '🟢', color: '#14B8A6', popupHtml: '<b>Inicio</b>' },
     ...(points.length > 1 ? [{ key: 'ahora', lat: points[points.length - 1].lat, lng: points[points.length - 1].lng, emoji: '📍', color: '#E63946', popupHtml: '<b>Estás aquí</b>' }] : []),
+    // B2: sin puntos aún, el marcador azul «yo» sale desde currentPos
+    // (la posición ya conocida al abrir), no solo cuando hay ruta.
+  ] : currentPos ? [
+    { key: 'yo', lat: currentPos.lat, lng: currentPos.lng, emoji: '', color: '#2B7FFF', popupHtml: '<b>Estás aquí</b>', kind: 'you' as const },
   ] : []
   const routeMap = (
     <Suspense fallback={<div className="flex h-full items-center justify-center bg-[#EFEAE2] text-sm font-bold text-night">🗺️ Cargando mapa…</div>}>
       <MapView
-        center={points.length > 0 ? points[points.length - 1] : guide ? guide.points[0] : undefined}
+        center={initialCenter ?? (points.length > 0 ? points[points.length - 1] : guide ? guide.points[0] : undefined)}
+        userPosition={currentPos ?? undefined}
         points={points}
         guidePoints={guide?.points}
         markers={routeMarkers}
@@ -739,7 +915,7 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
   // que en Sesiones). El mapa real no se toca: solo cambia el
   // layout que lo contiene (MapView immersive llena el área).
   return (
-    <div className={`pulso-map-immersive ${(status === 'recording' || status === 'paused') ? 'pulso-map-immersive-gps' : ''}`}>
+    <div ref={rootRef} className={`pulso-map-immersive ${(status === 'recording' || status === 'paused') ? 'pulso-map-immersive-gps' : ''}`}>
       <div className="relative min-h-0 flex-1">
         {routeMap}
         {/* Pastilla flotante: título + estado del GPS. Misma idea que
@@ -775,10 +951,12 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
         )}
       >
       <div className="space-y-3 pb-1">
-        {status === 'idle' && (
+        {status === 'idle' && chosen && (
           <p className="text-sm text-base-content/60">Caminata, correr o ciclismo. Se guarda tu ruta, distancia y ritmo.</p>
         )}
-        {profile && (
+        {/* Compartir ubicación en tiempo real (A3d): el interruptor
+            vive aquí en la hoja; en Elegir no se muestra. */}
+        {profile && (status !== 'idle' || chosen) && (
           <LiveTrainingToggle
             profileId={profile.id}
             profileName={profile.name}
@@ -794,7 +972,41 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
           </p>
         )}
 
-        {status === 'idle' && (
+        {/* A1: Elegir — 4 tarjetas IGUALES (mismo componente, mismo
+            tamaño, mismo botón rosa «Empezar»). Sin grabación
+            guardada y sin haber elegido aún. La de Automático lleva
+            solo el subtítulo «La app lo detecta»; los rangos van
+            como nota pequeña fuera de las tarjetas. */}
+        {status === 'idle' && !chosen && (
+          <div className="space-y-3">
+            <p className="font-sora text-lg font-extrabold text-base-content">¿Qué vas a entrenar?</p>
+            <div className="grid grid-cols-2 gap-3">
+              {([
+                { key: 'auto', emoji: '🤖', name: 'Automático', sub: 'La app lo detecta' },
+                { key: 'Caminata', emoji: '🚶', name: 'Caminata', sub: '' },
+                { key: 'Correr', emoji: '🏃', name: 'Correr', sub: '' },
+                { key: 'Ciclismo', emoji: '🚴', name: 'Ciclismo', sub: '' },
+              ] as const).map((c) => (
+                <button
+                  key={c.key}
+                  type="button"
+                  onClick={() => { if (c.key === 'auto') chooseAuto(); else chooseSport(c.key) }}
+                  className="flex flex-col items-center gap-1 rounded-[20px] border-[1.5px] border-base-300 bg-base-200 px-4 py-[18px] shadow-sm"
+                >
+                  <span className="text-3xl leading-none">{c.emoji}</span>
+                  <span className="font-sora text-base font-extrabold text-base-content">{c.name}</span>
+                  {c.sub ? <span className="text-xs font-semibold text-base-content/60">{c.sub}</span> : <span className="text-xs">&nbsp;</span>}
+                  <span className="btn btn-primary btn-sm mt-1 w-full">Empezar</span>
+                </button>
+              ))}
+            </div>
+            <p className="text-center text-xs text-base-content/60">Caminata hasta 9 km/h · Correr hasta 20 km/h · Ciclismo hasta 54 km/h. Si vas más rápido que tu deporte, la distancia no se suma.</p>
+            <p className="text-center text-xs text-base-content/60">Automático detecta tu deporte por tu velocidad sostenida; entre 15 y 20 km/h te pregunta antes de decidir.</p>
+            <button type="button" className="w-full text-center text-sm text-base-content/60 underline" onClick={onCancel}>Registrar manual</button>
+          </div>
+        )}
+
+        {status === 'idle' && chosen && (
           <div className="space-y-3">
             {guide && (
               <div>
@@ -809,17 +1021,21 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
                 </label>
               </div>
             )}
-            {/* Selector de deporte (maqueta: join + btn de DaisyUI).
-                También se puede cambiar en plena grabación (abajo). */}
-            <div className="join w-full" role="radiogroup" aria-label="Deporte">
-              {(['Caminata', 'Correr', 'Ciclismo'] as const).map((s) => (
-                <button key={s} type="button" onClick={() => setSport(s)} aria-pressed={sport === s}
-                  className={`join-item btn flex-1 ${sport === s ? 'btn-primary' : 'btn-ghost'}`}>
-                  {s}
-                </button>
-              ))}
+            {/* Deporte elegido (A1): el join viejo de antes de grabar se
+                quitó; la elección se hace en Elegir y aquí solo se ve
+                y se cambia. */}
+            <div className="flex items-center justify-between gap-2 rounded-[20px] border-[1.5px] border-base-300 bg-base-200 px-4 py-3">
+              <p className="font-sora text-base font-extrabold text-base-content">{autoMode ? '🤖 Automático' : `${sport === 'Caminata' ? '🚶' : sport === 'Correr' ? '🏃' : '🚴'} ${sport}`}</p>
+              <button type="button" className="text-sm font-bold text-primary underline" onClick={() => setChosen(false)}>Cambiar</button>
             </div>
-            <p className="text-center text-xs text-base-content/60">Caminata hasta 9 km/h · Correr hasta 20 km/h · Ciclismo hasta 50 km/h. Si vas más rápido que tu deporte, la distancia no se suma.</p>
+            <label className="flex items-center gap-2 text-sm font-semibold text-base-content">
+              <input type="checkbox" className="checkbox checkbox-primary checkbox-sm" checked={autoMode} onChange={(e) => setAutoModeBoth(e.target.checked)} />
+              🤖 Detección automática de deporte
+            </label>
+            {autoMode && (
+              <p className="text-center text-xs text-base-content/60">La app detectará tu deporte por tu velocidad sostenida, empezando por {sport}.</p>
+            )}
+            <p className="text-center text-xs text-base-content/60">Caminata hasta 9 km/h · Correr hasta 20 km/h · Ciclismo hasta 54 km/h. Si vas más rápido que tu deporte, la distancia no se suma.</p>
             {sport !== 'Ciclismo' && (
               <label className="flex items-center gap-2 text-sm font-semibold text-base-content">
                 <input type="checkbox" className="checkbox checkbox-primary checkbox-sm" checked={stepsOn} onChange={(e) => setStepsOn(e.target.checked)} />
@@ -891,23 +1107,23 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
               </label>
             </div>
           )}
-          {/* Estadísticas en vivo (maqueta: stats de DaisyUI). Fase 1:
-              tamaños normalizados a la escala tipográfica (spec §3.2):
-              etiquetas text-[11px], valores text-2xl. */}
+          {/* Estadísticas en vivo (A3b): números ENORMES (text-4xl/5xl,
+              Sora, tabular-nums) visibles mientras grabas. El título
+              colapsado de progreso (mm:ss · km · deporte) no se toca. */}
           <div className="stats stats-horizontal w-full bg-base-200 shadow-xs">
             <div className="stat px-3 py-3 place-items-center text-center">
               <div className="stat-title text-[11px] font-bold uppercase tracking-wider">Tiempo</div>
-              <div className="stat-value text-2xl font-extrabold tabular-nums">{mm}:{ss}</div>
+              <div className="stat-value font-sora text-3xl min-[400px]:text-4xl font-extrabold tabular-nums sm:text-5xl">{mm}:{ss}</div>
               <div className="stat-desc">en movimiento</div>
             </div>
             <div className="stat px-3 py-3 place-items-center text-center">
               <div className="stat-title text-[11px] font-bold uppercase tracking-wider">Distancia</div>
-              <div className="stat-value text-2xl font-extrabold tabular-nums">{distanceKm.toFixed(2)}</div>
+              <div className="stat-value font-sora text-3xl min-[400px]:text-4xl font-extrabold tabular-nums sm:text-5xl">{distanceKm.toFixed(2)}</div>
               <div className="stat-desc">km</div>
             </div>
             <div className="stat px-3 py-3 place-items-center text-center">
               <div className="stat-title text-[11px] font-bold uppercase tracking-wider">{sport === 'Ciclismo' ? 'Velocidad' : 'Ritmo'}</div>
-              <div className="stat-value text-2xl font-extrabold tabular-nums">{sport === 'Ciclismo' ? speedValue : paceValue}</div>
+              <div className="stat-value font-sora text-3xl min-[400px]:text-4xl font-extrabold tabular-nums sm:text-5xl">{sport === 'Ciclismo' ? speedValue : paceValue}</div>
               <div className="stat-desc">{sport === 'Ciclismo' ? 'km/h' : 'min/km'}</div>
             </div>
           </div>
@@ -924,20 +1140,46 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
               </p>
             </div>
           )}
-          {/* Cambiar de deporte sin detener: el tope de velocidad cambia
-              en el siguiente fix; el tiempo, la distancia y la ruta se
-              conservan (ver changeSport). */}
+          {/* Cambiar de deporte sin detener (A2): el tope de velocidad
+              cambia en el siguiente fix; el tiempo, la distancia y la
+              ruta se conservan (ver changeSport). Tocar un deporte
+              pasa a MANUAL: fija ese deporte y apaga la detección. */}
           <div className="flex items-center gap-2">
             <span className="shrink-0 text-xs font-bold text-base-content/60">Deporte:</span>
             <div className="join flex-1" role="radiogroup" aria-label="Cambiar de deporte sin detener">
               {(['Caminata', 'Correr', 'Ciclismo'] as const).map((s) => (
-                <button key={s} type="button" onClick={() => changeSport(s)} aria-pressed={sport === s}
+                <button key={s} type="button" onClick={() => manualChangeSport(s)} aria-pressed={sport === s}
                   className={`join-item btn btn-sm flex-1 ${sport === s ? 'btn-primary' : 'btn-ghost'}`}>
                   {s}
                 </button>
               ))}
             </div>
           </div>
+          {/* Interruptor de detección automática (A2): encender = auto
+              con el deporte actual como punto de partida; apagar =
+              manual. */}
+          <label className="flex items-center gap-2 text-sm font-semibold text-base-content">
+            <input type="checkbox" className="checkbox checkbox-primary checkbox-sm" checked={autoMode} onChange={(e) => setAutoModeBoth(e.target.checked)} />
+            🤖 Detección automática de deporte
+          </label>
+          {autoMode && !confirmedSport && (
+            <p className="text-center text-xs font-semibold text-base-content/60">Detectando tu deporte por tu velocidad… mientras tanto no se descarta distancia.</p>
+          )}
+          {autoMode && confirmedSport && (
+            <p className="text-center text-xs font-semibold text-base-content/60">Detectado: {confirmedSport} ✓ (puedes cambiarlo arriba; eso pasa a manual).</p>
+          )}
+          {/* Zona de duda 15–20 km/h (A2): la app NO adivina; solo
+              cambia al confirmarse con un toque. */}
+          {sportSuggestion && status === 'recording' && (
+            <div className="space-y-2 rounded-[20px] border-[1.5px] border-base-300 bg-base-200 p-4 shadow-sm">
+              <p className="font-sora text-base font-extrabold text-base-content">Vas a ~{suggestKmh ?? '—'} km/h — ¿qué estás haciendo?</p>
+              <p className="text-xs text-base-content/60">Entre 15 y 20 km/h no se distingue correr de ir en bici. Toca para confirmar; hasta entonces sigues como {sport}.</p>
+              <div className="flex gap-2">
+                <button type="button" className="btn btn-primary flex-1" onClick={() => confirmSuggestion('Ciclismo')}>🚴 Es ciclismo</button>
+                <button type="button" className="btn btn-secondary flex-1" onClick={() => confirmSuggestion('Correr')}>🏃 Sigo en carrera</button>
+              </div>
+            </div>
+          )}
           <p className="text-center text-sm font-semibold text-primary">{status === 'paused' ? '⏸ Pausado' : isNative() ? '● Grabando… puedes apagar la pantalla, el GPS sigue' : '● Grabando… no cierres la app'}</p>
           {autoPaused && status === 'recording' && (
             <p className="alert alert-warning py-2 text-center text-sm">⏸ Parece que estás parado — GPS en pausa automática. La distancia no se suma hasta que te muevas de verdad. El tiempo sigue corriendo.</p>
@@ -945,7 +1187,7 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
           {speedWarning && status === 'recording' && (
             <p className="alert alert-warning py-2 text-center text-sm font-semibold">
               {sport === 'Ciclismo'
-                ? 'Vas a más de 50 km/h — baja la velocidad para que la distancia se sume.'
+                ? 'Vas a más de 54 km/h — baja la velocidad para que la distancia se sume.'
                 : sport === 'Correr'
                   ? 'Vas demasiado rápido para Correr — cambia a Ciclismo.'
                   : 'Vas demasiado rápido para Caminata — cambia a Correr o Ciclismo.'}
@@ -953,12 +1195,34 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
           )}
           <p className="text-center text-xs text-base-content/60">{isNative() ? 'En la app instalada el GPS sigue grabando con la pantalla apagada (servicio en primer plano). Con el móvil apagado sí se pausa todo.' : 'La pantalla se mantiene encendida mientras grabas, para que el GPS y la música no se pausen.'}</p>
           {error && <p className="alert alert-warning py-2 text-sm">{error}</p>}
-          <div className="flex gap-2">
-            {status === 'recording'
-              ? <button type="button" className="btn btn-secondary flex-1 font-semibold" onClick={pause}>Pausar</button>
-              : <button type="button" className="btn btn-primary flex-1 font-semibold" onClick={resume}>Reanudar</button>}
-            <button type="button" className="btn btn-neutral flex-1 font-semibold" onClick={finish}>Terminar</button>
-          </div>
+          {/* A3c: Pausar GIGANTE rosa a todo lo ancho (mismos handlers
+              pause/resume/finish); Terminar queda como botón
+              secundario debajo. */}
+          {status === 'recording'
+            ? <button type="button" className="btn btn-primary btn-lg w-full py-4 text-xl font-black shadow-lg" onClick={pause}>⏸ Pausar</button>
+            : <button type="button" className="btn btn-primary btn-lg w-full py-4 text-xl font-black shadow-lg" onClick={resume}>▶ Reanudar</button>}
+          <button type="button" className="btn btn-ghost w-full font-bold" onClick={finish}>Terminar entrenamiento</button>
+          {/* A3d: opciones de la hoja, solo con filas FUNCIONALES.
+              Compartir ubicación = el interruptor de arriba
+              («Que se me vea entrenando ahora»); añadir ruta = la
+              guía de ruta (si no hay guía, se dice dónde elegirla);
+              navegación = la caja de guía + indicaciones por voz de
+              arriba (solo con guía). NO hay «Añadir un sensor» (no
+              existe integración Bluetooth en PULSO) ni «Live
+              Segments» ni avisos de audio (no existen): no se
+              implementan ni se muestran como botones muertos. */}
+          <details className="rounded-[20px] border-[1.5px] border-base-300 bg-base-200 p-3">
+            <summary className="cursor-pointer font-bold text-base-content">⋯ Opciones de grabación</summary>
+            <div className="mt-2 space-y-2 text-sm text-base-content/70">
+              <p>📍 Compartir ubicación en tiempo real: interruptor «Que se me vea entrenando ahora», arriba en esta hoja.</p>
+              {guide ? (
+                <p>🗺️ Añadir ruta: estás siguiendo «{guide.name}» (línea teal en el mapa). La navegación y las indicaciones por voz están arriba.</p>
+              ) : (
+                <p>🗺️ Añadir ruta: elige una en Explorar → Rutas → «Recorrer esta ruta» y se dibuja como guía teal mientras grabas.</p>
+              )}
+              <p>🔊 Navegación: con una ruta como guía, arriba ves el próximo giro, lo que falta y el botón «Volver a la ruta».</p>
+            </div>
+          </details>
         </div>
       )}
 

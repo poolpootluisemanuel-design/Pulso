@@ -134,6 +134,31 @@ export default function App() {
   // z-40. El encabezado y la navegación no se tocan: el contenedor
   // inmersivo es fixed y los tapa solo mientras está abierto.
   const [mapImmersive, setMapImmersive] = useState(false)
+  // B5: el dock real (#pulso-music) mide MÁS que los 64 px fijos de
+  // --pulso-music-h (mini-barra + barrita GPS + hoja expandida), así
+  // que el contenido quedaba tapado detrás. Se mide su altura real al
+  // montar, al cambiar de tamaño y cuando cambia lo que contiene
+  // (expandir/colapsar música, barrita GPS, pestaña, mapa inmersivo)
+  // y se escribe en la variable; 64 px queda solo como respaldo
+  // inicial en index.css. Los usos ya existentes (.pulso-main,
+  // .pulso-map-immersive) se benefician solos.
+  useEffect(() => {
+    const el = document.getElementById('pulso-music')
+    if (!el) return
+    const apply = () => {
+      document.documentElement.style.setProperty('--pulso-music-h', `${el.offsetHeight}px`)
+    }
+    apply()
+    const raf = requestAnimationFrame(apply)
+    const ro = new ResizeObserver(apply)
+    ro.observe(el)
+    window.addEventListener('resize', apply)
+    return () => {
+      cancelAnimationFrame(raf)
+      ro.disconnect()
+      window.removeEventListener('resize', apply)
+    }
+  }, [musicExpanded, activity.gps?.active, tab, mapImmersive])
   // Sub-vistas dentro de cada pestaña (sin crear más pestañas):
   // Comunidad: sesiones (principal) y buscar — Fase 2, D3: el feed
   // vive en Inicio y la sub-vista «Publicaciones» desaparece.
@@ -657,7 +682,7 @@ export default function App() {
           ) : null
         ) : (
           <div className={`pulso-tab-in ${tab === 'entrenar' ? '' : 'hidden'}`}>
-            <Train key={trainKey} profile={profile} workouts={workouts} posts={posts} onRefresh={loadAll} onActivity={(a) => setActivity((prev) => ({ ...prev, gps: a.gps }))} guideRoute={guideRoute} onGuideDone={() => setGuideRoute(null)} backButtonRef={trainBackRef} />
+            <Train key={trainKey} profile={profile} workouts={workouts} posts={posts} onRefresh={loadAll} onActivity={(a) => setActivity((prev) => ({ ...prev, gps: a.gps }))} guideRoute={guideRoute} onGuideDone={() => setGuideRoute(null)} backButtonRef={trainBackRef} onSavedGoHome={() => goTab('inicio')} />
           </div>
         )}
         {tab === 'perfil' && (

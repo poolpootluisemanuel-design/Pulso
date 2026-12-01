@@ -135,6 +135,10 @@ export default function MapView({
   // resolveInitialBasemap: la preferencia guardada manda y los
   // usuarios nuevos ven el mapa deportivo ('sport').
   defaultBasemap = 'sport',
+  // B2: posición conocida aunque aún no haya puntos grabados (el GPS
+  // ya dio un fix al abrir Entrenar). Activa el botón «◎ Ubicación»
+  // y es el centro de locateMe cuando no hay ruta.
+  userPosition,
   // Modo inmersivo (Sesiones → Mapa, Fase 1): el mapa deja de ser una
   // tarjeta de altura fija y llena el contenedor que le da quien lo
   // monta (100% de alto, sin rounded/border/shadow). Los controles
@@ -154,6 +158,8 @@ export default function MapView({
   /** Texto que se muestra sin internet (cada uso pone el suyo). */
   offlineNote?: string
   defaultBasemap?: Basemap
+  /** Posición actual conocida sin puntos grabados (B2). */
+  userPosition?: MapPoint
   /** Punto al que centrar el mapa cuando focusKey cambia. */
   focus?: MapPoint | null
   focusKey?: number
@@ -539,11 +545,12 @@ export default function MapView({
     if (!map) return
     map.zoomTo(map.getZoom() + delta, { duration: 300 })
   }
-  // Centrar en mi posición (solo cuando hay puntos grabados): vuelve
-  // a activar el seguimiento en vivo.
+  // Centrar en mi posición (B2): con puntos grabados, el último; sin
+  // ellos, la posición conocida (userPosition). Vuelve a activar el
+  // seguimiento en vivo.
   function locateMe() {
     const map = mapRef.current
-    const last = points && points.length > 0 ? points[points.length - 1] : null
+    const last = points && points.length > 0 ? points[points.length - 1] : userPosition ?? null
     if (!map || !last) return
     setFollowingBoth(true)
     map.easeTo({ center: [last.lng, last.lat], zoom: 16, duration: 600 })
@@ -607,7 +614,7 @@ export default function MapView({
             tapa el mapa ni los controles. En inmersivo toda la columna
             baja con .pulso-map-controls-top, por debajo de la pastilla
             flotante de Sesiones. */}
-        <div className="pulso-map-controls-top absolute left-2 top-2 z-10 flex flex-col gap-1.5">
+        <div className="pulso-map-controls-top pulso-map-controls-left absolute left-2 top-2 z-10 flex flex-col gap-1.5">
           <div className="flex gap-1.5">
             <button type="button" onClick={() => switchBasemap('sport')} aria-label="Mapa deportivo"
               className={`rounded-full px-2.5 py-1.5 text-xs font-black shadow-lg ${basemap === 'sport' ? 'bg-pulso text-night' : 'bg-base-100/95 text-base-content'}`}>
@@ -640,7 +647,7 @@ export default function MapView({
           <button type="button" onClick={() => zoomBy(-1)} aria-label="Alejar el mapa"
             className="flex h-11 w-28 items-center justify-center text-lg font-black text-base-content">−</button>
           {points !== undefined && (
-            <button type="button" onClick={locateMe} disabled={!points || points.length === 0} aria-label="Centrar en mi ubicación"
+            <button type="button" onClick={locateMe} disabled={(!points || points.length === 0) && !userPosition} aria-label="Centrar en mi ubicación"
               className="flex h-11 w-28 items-center justify-center gap-1 text-xs font-black text-base-content disabled:opacity-40">◎ Ubicación</button>
           )}
           <button type="button" onClick={toggle3d} aria-label="Cambiar vista 2D o 3D"
