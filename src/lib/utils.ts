@@ -85,7 +85,7 @@ export function computeStreak(workouts: Workout[]): number {
   return streak
 }
 
-export interface Medal {
+interface Medal {
   id: string
   label: string
   earned: boolean

@@ -45,6 +45,9 @@ export interface SessionsBackHandle {
 
 export default function SessionsTab({ profile, sessions, onRefresh, createSignal = 0, guest = false, onNeedAccount, gpsActive = false, onMapImmersiveChange, backButtonRef }: { profile: Profile; sessions: SessionItem[]; onRefresh: () => void; createSignal?: number; guest?: boolean; onNeedAccount?: () => void; gpsActive?: boolean; onMapImmersiveChange?: (active: boolean) => void; backButtonRef?: MutableRefObject<SessionsBackHandle | null> }) {
   const [showForm, setShowForm] = useState(false)
+  // Creando la sesión (doble toque): el botón se deshabilita
+  // mientras createSession está en vuelo.
+  const [saving, setSaving] = useState(false)
   // El botón flotante "+" (App.tsx) abre el formulario de crear: cada
   // toque suma 1 a createSignal y aquí se abre el formulario.
   // En modo invitado el botón no existe, pero si llegara la señal se
@@ -161,7 +164,8 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
 
   async function create(e: React.FormEvent) {
     e.preventDefault()
-    setErr(''); setMsg('')
+    if (saving) return
+    setErr(''); setMsg(''); setSaving(true)
     try {
       await createSession({
         title: title.trim(), sport, level, date, time,
@@ -174,6 +178,7 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
       setTitle(''); setPlace(''); setLat(null); setLng(null); setLocMsg(''); setShowForm(false)
       onRefresh()
     } catch (e2) { setErr(e2 instanceof Error ? e2.message : 'No se pudo crear la sesión.') }
+    finally { setSaving(false) }
   }
 
   // Solo las sesiones con coordenadas aparecen en el mapa.
@@ -281,7 +286,7 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
               </select>
             </Field>
             <Field label="Cupo (personas)"><input className={inputCls} type="number" min="2" max="50" value={capacity} onChange={(e) => setCapacity(e.target.value)} required /></Field>
-            <PulsoBtn type="submit" variant="coral" className="w-full">Crear sesión</PulsoBtn>
+            <PulsoBtn type="submit" variant="coral" className="w-full" disabled={saving}>{saving ? 'Creando…' : 'Crear sesión'}</PulsoBtn>
           </form>
         </PulsoCard>
       )}

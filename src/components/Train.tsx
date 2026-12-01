@@ -76,6 +76,9 @@ export default function Train({ profile, workouts, posts, onRefresh, onActivity,
   const [notes, setNotes] = useState('')
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
+  // Guardando el registro manual (doble toque): el botón se
+  // deshabilita mientras logWorkout está en vuelo.
+  const [saving, setSaving] = useState(false)
   // Detalle abierto del historial (id del entrenamiento) y tarjeta de
   // publicar (el entrenamiento recién guardado con GPS o uno del
   // historial que aún no se publicó).
@@ -101,7 +104,8 @@ export default function Train({ profile, workouts, posts, onRefresh, onActivity,
 
   async function saveManual(e: React.FormEvent) {
     e.preventDefault()
-    setErr(''); setMsg('')
+    if (saving) return
+    setErr(''); setMsg(''); setSaving(true)
     try {
       await logWorkout({
         profile_id: profile.id, sport, date,
@@ -113,6 +117,7 @@ export default function Train({ profile, workouts, posts, onRefresh, onActivity,
       setNotes(''); setDistance('')
       onRefresh()
     } catch (e2) { setErr(e2 instanceof Error ? e2.message : 'No se pudo guardar.') }
+    finally { setSaving(false) }
   }
 
   // Interruptor de tema (Fase 1, spec §4.2): vive en el encabezado
@@ -232,7 +237,7 @@ export default function Train({ profile, workouts, posts, onRefresh, onActivity,
             </label>
             {err && <p className="alert alert-error py-2 text-sm">{err}</p>}
             {msg && <p className="alert alert-success py-2 text-sm">{msg}</p>}
-            <button type="submit" className="btn btn-primary w-full">Guardar entrenamiento</button>
+            <button type="submit" className="btn btn-primary w-full" disabled={saving}>{saving ? 'Guardando…' : 'Guardar entrenamiento'}</button>
           </form>
         </div>
 

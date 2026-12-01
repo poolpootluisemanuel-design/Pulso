@@ -31,26 +31,6 @@ export function stepCounterSupported(): boolean {
   return isNative() && isAndroid()
 }
 
-/** ¿Este teléfono tiene contador de pasos del sistema? (false en web). */
-export async function stepCounterAvailable(): Promise<boolean> {
-  if (!stepCounterSupported()) return false
-  try {
-    return (await StepCounter.isAvailable()).available
-  } catch {
-    return false
-  }
-}
-
-/** ¿Ya está dado el permiso de Actividad física? (false en web). */
-export async function hasStepPermission(): Promise<boolean> {
-  if (!stepCounterSupported()) return false
-  try {
-    return (await StepCounter.hasPermission()).granted
-  } catch {
-    return false
-  }
-}
-
 /** Muestra el diálogo del sistema para el permiso de Actividad física. */
 export async function requestStepPermission(): Promise<boolean> {
   if (!stepCounterSupported()) return false

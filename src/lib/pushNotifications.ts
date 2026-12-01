@@ -5,8 +5,8 @@
 // romper la app. Ver docs-push-firebase.md para activar el push real.
 // - En WEB (Chrome / PWA) no hay push nativo: todo devuelve null.
 // - El permiso de notificaciones YA lo pide el flujo PermissionsFlow
-//   (src/lib/permissions.ts → PulsoPermissions). Este módulo NO lo
-//   vuelve a pedir salvo que se llame a requestPushPermission().
+//   (src/lib/permissions.ts → PulsoPermissions); registerPush() lo
+//   vuelve a pedir solo si hace falta al registrarse.
 // - El token se guarda en localStorage (clave pulso_push_token_<id>)
 //   y, si hay Supabase, en la tabla push_tokens (ver
 //   supabase/migration_push_tokens.sql). Sin Supabase solo queda local.
@@ -20,35 +20,13 @@ import { isAndroid, isNative } from './native'
 import { supabase, supabaseConfigured } from './supabase'
 
 /** true solo en la app nativa de Android (donde hay FCM). */
-export function isPushSupported(): boolean {
+function isPushSupported(): boolean {
   return isNative() && isAndroid()
 }
 
-export interface PushResult {
+interface PushResult {
   token: string | null
   error: string | null
-}
-
-/** Pide el permiso de notificaciones con el diálogo del sistema. */
-export async function requestPushPermission(): Promise<boolean> {
-  if (!isPushSupported()) return false
-  try {
-    const r = await PushNotifications.requestPermissions()
-    return r.receive === 'granted'
-  } catch {
-    return false
-  }
-}
-
-/** Estado del permiso sin mostrar ningún diálogo. */
-export async function checkPushPermission(): Promise<boolean> {
-  if (!isPushSupported()) return false
-  try {
-    const r = await PushNotifications.checkPermissions()
-    return r.receive === 'granted'
-  } catch {
-    return false
-  }
 }
 
 const REGISTER_TIMEOUT_MS = 30_000
@@ -60,7 +38,7 @@ const REGISTER_TIMEOUT_MS = 30_000
  * - Requiere google-services.json en android/app/ (Firebase). Sin él,
  *   el registro falla con error legible y la app sigue igual.
  */
-export async function registerPush(): Promise<PushResult> {
+async function registerPush(): Promise<PushResult> {
   if (!isPushSupported()) {
     return { token: null, error: 'Push solo disponible en la app nativa de Android.' }
   }
@@ -102,7 +80,7 @@ export async function registerPush(): Promise<PushResult> {
 }
 
 /** Aviso cuando llega una push con la app ABIERTA (para mostrar toast/banner). */
-export function onPushReceived(cb: (n: PushNotificationSchema) => void): () => void {
+function onPushReceived(cb: (n: PushNotificationSchema) => void): () => void {
   if (!isPushSupported()) return () => undefined
   let handle: { remove: () => Promise<void> } | null = null
   void PushNotifications.addListener('pushNotificationReceived', cb).then((h) => { handle = h })
@@ -110,27 +88,18 @@ export function onPushReceived(cb: (n: PushNotificationSchema) => void): () => v
 }
 
 /** Aviso cuando el usuario TOCA una push (app en segundo plano o cerrada). */
-export function onPushActionPerformed(cb: (n: ActionPerformed) => void): () => void {
+function onPushActionPerformed(cb: (n: ActionPerformed) => void): () => void {
   if (!isPushSupported()) return () => undefined
   let handle: { remove: () => Promise<void> } | null = null
   void PushNotifications.addListener('pushNotificationActionPerformed', cb).then((h) => { handle = h })
   return () => { void handle?.remove() }
 }
 
-export function pushTokenKey(profileId: string): string {
+function pushTokenKey(profileId: string): string {
   return `pulso_push_token_${profileId}`
 }
 
-/** Token guardado localmente para este perfil (o null). */
-export function getStoredPushToken(profileId: string): string | null {
-  try {
-    return localStorage.getItem(pushTokenKey(profileId))
-  } catch {
-    return null
-  }
-}
-
-export interface SaveTokenResult {
+interface SaveTokenResult {
   savedLocal: boolean
   savedRemote: boolean
   error: string | null
@@ -142,7 +111,7 @@ export interface SaveTokenResult {
  * profile_id). Si la tabla no existe aún, el token local queda guardado
  * y savedRemote es false con el error de Supabase.
  */
-export async function savePushToken(profileId: string, token: string): Promise<SaveTokenResult> {
+async function savePushToken(profileId: string, token: string): Promise<SaveTokenResult> {
   let savedLocal = false
   try {
     localStorage.setItem(pushTokenKey(profileId), token)

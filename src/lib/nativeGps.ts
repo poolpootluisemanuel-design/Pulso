@@ -16,7 +16,7 @@ import { Geolocation } from '@capacitor/geolocation'
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation')
 
-export interface NativeFix {
+interface NativeFix {
   lat: number
   lng: number
   /** Precisión en metros (igual que coords.accuracy del navegador). */

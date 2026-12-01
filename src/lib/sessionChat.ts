@@ -24,14 +24,14 @@ export interface SessionMessage {
   created_at: string // ISO
 }
 
-export interface SendSessionMessageOptions {
+interface SendSessionMessageOptions {
   /** Ids de participantes confirmados, si quien llama ya los tiene. */
   participantIds?: string[]
   /** Id del anfitrión de la sesión (también puede escribir). */
   hostId?: string
 }
 
-export const MAX_MESSAGE_LENGTH = 500
+const MAX_MESSAGE_LENGTH = 500
 const POLL_MS = 5000
 
 // ---------- Espejo local (mismo patrón que store.ts) ----------
@@ -103,7 +103,7 @@ function isNetworkError(e: unknown): boolean {
 }
 
 // ---------- Participantes ----------
-export async function isConfirmedParticipant(
+async function isConfirmedParticipant(
   sessionId: string,
   profileId: string,
   opts?: SendSessionMessageOptions,
@@ -219,7 +219,7 @@ export async function deleteSessionMessage(messageId: string): Promise<void> {
 // Si un mensaje falla 3 veces por un motivo que NO es la red (ej.
 // la base lo rechaza por no ser participante), sale de la cola y
 // pasa a la lista de fallidos de Perfil, con su motivo.
-export async function syncPendingSessionMessages(): Promise<number> {
+async function syncPendingSessionMessages(): Promise<number> {
   if (!supabaseConfigured || !supabase) return 0
   if (!navigator.onLine) return loadPending().length
   const pending = loadPending()

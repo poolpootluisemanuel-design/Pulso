@@ -4,10 +4,10 @@
 // No es un plan médico: si tienes una lesión o condición de salud,
 // consúltalo con un profesional antes de seguirlo.
 import type { CoachGoal, Level, PlanTask, TrainingPlan, Workout } from './types'
-import { DAYS, SPORTS } from './types'
+import { DAYS } from './types'
 import { uid } from './utils'
 
-export interface CoachInput {
+interface CoachInput {
   sport: string
   level: Level
   goal: CoachGoal
@@ -199,10 +199,6 @@ export function generatePlan(input: CoachInput, workouts: Workout[], availabilit
 
 export function goalLabel(goal: CoachGoal): string {
   return GOAL_LABEL[goal]
-}
-
-export function sportList(): string[] {
-  return [...SPORTS]
 }
 
 export { DAYS }

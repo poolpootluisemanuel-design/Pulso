@@ -28,10 +28,10 @@ export type Basemap = 'sport' | 'satellite' | 'dark'
 
 export const BASEMAP_KEY = 'pulso_map_basemap'
 
-export const LIBERTY_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty'
+const LIBERTY_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty'
 
 /** Fondo principal para usuarios nuevos. */
-export const DEFAULT_BASEMAP: Basemap = 'sport'
+const DEFAULT_BASEMAP: Basemap = 'sport'
 
 /** A dónde se cae el mapa si el estilo deportivo falla de verdad. */
 export const SPORT_FALLBACK: Basemap = 'satellite'
@@ -49,12 +49,11 @@ export const ROUTE_WIDTH = 5
 export const GUIDE_COLOR = '#A87FD1' // lila PULSO
 export const GUIDE_WIDTH = 3
 export const START_MARKER_COLOR = '#1F9D63' // verde inicio
-export const YOU_MARKER_COLOR = '#2B7FFF' // azul "estás aquí"
-export const WATER_COLOR = '#5ECFC7' // mar turquesa
-export const PARK_COLOR = '#CDE8C5' // parques verde menta PULSO
-export const WOOD_COLOR = '#B7DFA8'
+const WATER_COLOR = '#5ECFC7' // mar turquesa
+const PARK_COLOR = '#CDE8C5' // parques verde menta PULSO
+const WOOD_COLOR = '#B7DFA8'
 
-export function isValidBasemap(v: string | null): v is Basemap {
+function isValidBasemap(v: string | null): v is Basemap {
   return v === 'sport' || v === 'satellite' || v === 'dark'
 }
 

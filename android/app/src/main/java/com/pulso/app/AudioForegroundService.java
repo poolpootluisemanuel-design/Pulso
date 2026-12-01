@@ -6,8 +6,8 @@
 // en primer plano y el audio sigue sonando al salir de la app o con
 // la pantalla apagada, como hacen las apps de música.
 // - El servicio NO reproduce nada por sí mismo: solo mantiene vivo
-//   el proceso mientras el <audio> local o el reproductor de YouTube
-//   suenan en la WebView. Al pausar la música se para el servicio.
+//   el proceso mientras el audio local suena en la WebView. Al pausar
+//   la música se para el servicio.
 // - Se arranca SOLO desde un gesto del usuario (tocar Reproducir),
 //   así que no choca con la restricción de Android 14 de arrancar
 //   servicios en primer plano desde segundo plano.

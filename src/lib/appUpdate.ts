@@ -5,9 +5,8 @@
 // ESTA app. Si el remoto es mayor, App muestra el modal "Hay una
 // actualización" con las novedades y el botón "Actualizar ahora"
 // (abre el enlace directo del APK nuevo con openExternalUrl.
-// OJO: cada build lleva una llave debug nueva, así que el APK NO se
-// instala encima: hay que desinstalar la versión anterior primero
-// y luego instalar esta).
+// El APK se instala encima de la versión anterior sin desinstalar:
+// todos los builds llevan la misma firma (keystore fijo).)
 //
 // Proceso de cada release (¡no olvidar!):
 // 1) Subir APP_BUILD aquí y versionCode en public/version.json al
@@ -17,7 +16,7 @@
 //    (ese archivo se lee en remoto, no hace falta recompilar).
 // El version.json que viaja DENTRO del APK no se usa para comparar:
 // la comparación siempre lee el remoto de GitHub.
-export const APP_BUILD = 24 // Build 24: una sola fuente de música a la vez + mini-barra que refleja lo que suena.
+const APP_BUILD = 24 // Build 24: una sola fuente de música a la vez + mini-barra que refleja lo que suena.
 
 export interface RemoteVersion {
   versionCode: number

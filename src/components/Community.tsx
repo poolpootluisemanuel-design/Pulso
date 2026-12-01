@@ -21,7 +21,7 @@ const GROUP_SPORTS: { label: string; words: string[] }[] = [
   { label: 'Gym', words: ['gym', 'gimnasio'] },
 ]
 
-export interface CommunityFeedProps {
+interface CommunityFeedProps {
   profile: Profile
   posts: Post[]
   workouts: Workout[]
@@ -41,6 +41,9 @@ export interface CommunityFeedProps {
 export function CommunityFeed({ profile, posts, workouts, onRefresh, guest = false, onNeedAccount, backButtonRef, gpsActive = false }: CommunityFeedProps) {
   const [text, setText] = useState('')
   const [err, setErr] = useState('')
+  // Publicando (doble toque): el botón se deshabilita mientras
+  // createPost está en vuelo.
+  const [saving, setSaving] = useState(false)
   // Grupo seleccionado: 'Todos' o un deporte. Filtra el feed por
   // las palabras de ese deporte en el texto de la publicación.
   const [group, setGroup] = useState('Todos')
@@ -74,14 +77,17 @@ export function CommunityFeed({ profile, posts, workouts, onRefresh, guest = fal
 
   async function publish(e: React.FormEvent) {
     e.preventDefault()
+    if (saving) return
     setErr('')
     // En modo invitado no se puede publicar: se pide crear cuenta.
     if (guest) { onNeedAccount?.(); return }
+    setSaving(true)
     try {
       await createPost(profile.id, profile.name, text)
       setText('')
       onRefresh()
     } catch (e2) { setErr(e2 instanceof Error ? e2.message : 'No se pudo publicar.') }
+    finally { setSaving(false) }
   }
 
   const visiblePosts = group === 'Todos'
@@ -103,7 +109,7 @@ export function CommunityFeed({ profile, posts, workouts, onRefresh, guest = fal
               onChange={(e) => setText(e.target.value)} placeholder="¿Qué entrenaste hoy?" />
           </div>
           {err && <p className="text-sm text-error">{err}</p>}
-          <PulsoBtn type="submit" variant="coral" className="w-full">Publicar</PulsoBtn>
+          <PulsoBtn type="submit" variant="coral" className="w-full" disabled={saving}>{saving ? 'Publicando…' : 'Publicar'}</PulsoBtn>
           {guest && (
             <p className="text-center text-xs font-semibold text-base-content/70">
               Para publicar, crea tu cuenta gratis.

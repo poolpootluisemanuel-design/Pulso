@@ -59,8 +59,8 @@ function save(key: string, value: unknown): void {
 // - Cada escritura que falla por falta de red se guarda en el teléfono
 //   y se encola en `outbox` para subirla a Supabase cuando vuelva
 //   internet (con el mismo id, así no se duplica).
-// - YouTube sin internet no suena (eso no tiene arreglo); la música
-//   local del teléfono sí, y el GPS tampoco necesita internet.
+// - La música local del teléfono sí suena sin internet, y el GPS
+//   tampoco necesita internet.
 function withTimeout<T>(p: PromiseLike<T>, ms = 5000): Promise<T> {
   return Promise.race([
     Promise.resolve(p),
@@ -84,7 +84,7 @@ function cacheGet<T>(key: string, fallback: T): T {
   } catch { return fallback }
 }
 
-export interface OutboxOp {
+interface OutboxOp {
   kind: 'workout' | 'session' | 'post' | 'rsvp' | 'rsvp-cancel' | 'profile' | 'plan' | 'delete-workout'
   item?: unknown
   id?: string
@@ -677,7 +677,7 @@ function rowToProfile(r: Record<string, unknown>): Profile {
 // así que vale en Supabase y en modo local. El admin no puede
 // bloquearse a sí mismo ni bloquear a otro admin: lo protege el
 // propio panel y también estas funciones.
-export const BLOCKED_MSG = 'Tu cuenta está bloqueada. Contacta al administrador.'
+const BLOCKED_MSG = 'Tu cuenta está bloqueada. Contacta al administrador.'
 
 async function assertNotBlocked(profileId: string): Promise<void> {
   const p = await getProfile(profileId)
@@ -1187,19 +1187,4 @@ function rowToPlan(r: Record<string, unknown>): TrainingPlan {
     tasks: (r.tasks as PlanTask[]) || [],
     created_at: String(r.created_at || new Date().toISOString()),
   }
-}
-
-// ---------- Música (preferencia del teléfono) ----------
-// La playlist elegida es una preferencia de cada teléfono, no un dato
-// de la cuenta: se guarda en localStorage, también en modo Supabase.
-export interface MusicPref { presetId: string; customUrl: string; customLabel: string }
-export function getMusicPref(profileId: string): MusicPref {
-  try {
-    const raw = localStorage.getItem(LS + 'music_' + profileId)
-    if (raw) return JSON.parse(raw) as MusicPref
-  } catch { /* usa el valor por defecto */ }
-  return { presetId: 'general', customUrl: '', customLabel: '' }
-}
-export function saveMusicPref(profileId: string, pref: MusicPref): void {
-  localStorage.setItem(LS + 'music_' + profileId, JSON.stringify(pref))
 }

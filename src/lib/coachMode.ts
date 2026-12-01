@@ -29,16 +29,16 @@ import { todayISO } from './utils'
 /** Campos de coach en la tabla profiles (tras la migración).
  *  Son opcionales en Profile hasta que el cableado los añada a
  *  src/lib/types.ts — ver el reporte de entrega. */
-export interface CoachProfileFields {
+interface CoachProfileFields {
   is_coach?: boolean
   coach_specialty?: string
   coach_experience?: string
 }
 
 /** Un perfil con los campos de coach, si ya los trae. */
-export type ProfileWithCoach = Profile & CoachProfileFields
+type ProfileWithCoach = Profile & CoachProfileFields
 
-export interface CoachProfile {
+interface CoachProfile {
   profileId: string
   isCoach: boolean
   /** Especialidad, texto libre. Ej. "Pádel intermedio", "Running". */

@@ -373,8 +373,15 @@ export default function App() {
       setProfile(prof)
       // Cada lectura tiene timeout de 5 s en store.ts y usa el espejo
       // local si Supabase no responde: sin internet entra igual.
+      // Cada lista se protege por separado (igual que el camino
+      // invitado): si UNA falla con error no-de-red, las demás
+      // igual se cargan en vez de perderse todas.
       const [ps, ss, ch, po, bu] = await Promise.all([
-        listProfiles(), listSessions(), listChallenges(), listPosts(), listBusinesses(),
+        listProfiles().catch(() => [] as Profile[]),
+        listSessions().catch(() => [] as SessionItem[]),
+        listChallenges().catch(() => [] as Challenge[]),
+        listPosts().catch(() => [] as Post[]),
+        listBusinesses().catch(() => [] as Business[]),
       ])
       setProfiles(ps); setSessions(ss); setChallenges(ch); setPosts(po); setBusinesses(bu)
       setWorkouts(await listWorkouts(me.id))
@@ -557,7 +564,7 @@ export default function App() {
       )}
 
       {/* Aviso offline: la app sigue funcionando con lo guardado en el
-          teléfono. GPS y música local no necesitan internet; YouTube sí. */}
+          teléfono. GPS y música local no necesitan internet. */}
       {updateBanner}
       {loadError && (
         <AlertBanner variant="error" action={(
@@ -686,9 +693,8 @@ export default function App() {
           desmonta al cambiar de pestaña): ANTES, mientras se grababa
           con GPS, la barrita de GPS REEMPLAZABA a la mini-barra de
           música al salir de Entrenar, así que MusicPlayer se
-          desmontaba, el reproductor de YouTube se destruía y el
-          <audio> local se paraba: la música se cortaba al cambiar de
-          pestaña. Ahora la barrita de GPS se APILA ENCIMA de la
+          desmontaba, el <audio> local se paraba: la música se cortaba
+          al cambiar de pestaña. Ahora la barrita de GPS se APILA ENCIMA de la
           mini-barra (el contenido reserva el espacio de las dos con
           .pulso-main-gps) y la música sigue sonando. Con la hoja del
           reproductor expandida la barrita se esconde (si no, empujaba

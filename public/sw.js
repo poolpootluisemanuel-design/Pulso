@@ -4,7 +4,7 @@
 // - Los bundles JS/CSS con hash (assets), que son lo que antes faltaba:
 //   sin ellos la app se quedaba en blanco al abrir sin red.
 // - Las fotos hero de Unsplash, solo si ya se cargaron una vez con internet.
-// NO cachea llamadas a Supabase (siempre van a la red) ni videos de YouTube.
+// NO cachea llamadas a Supabase (siempre van a la red).
 const CACHE = 'pulso-v3'
 const CORE = [
   '/',
@@ -64,7 +64,7 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  // Solo archivos propios (mismo origen). Supabase, YouTube y demás
+  // Solo archivos propios (mismo origen). Supabase y demás
   // orígenes externos siempre van a la red, nunca al caché.
   if (url.origin !== self.location.origin) return
 

@@ -2,9 +2,8 @@
 // version.json remoto trae un versionCode mayor que el instalado.
 // "Actualizar ahora" abre el enlace directo del APK nuevo con
 // openExternalUrl (en la app nativa window.open se ignora en
-// silencio). OJO: cada build lleva una llave debug nueva, así que
-// el APK NO se instala encima: hay que desinstalar la versión
-// anterior primero y luego instalar esta. "Después" lo cierra
+// silencio). El APK se instala encima de la versión anterior sin
+// desinstalar (misma firma). "Después" lo cierra
 // y vuelve a salir la próxima vez que se abra la app.
 //
 // Fase 5: pasa a BottomSheet (MapBottomSheet, spec §3.3.4), mismo
@@ -38,7 +37,7 @@ export default function UpdatePrompt({ version, onLater, gpsActive = false }: { 
         <PulsoCard className="!p-5 text-center">
           <p className="text-4xl">⬆️</p>
           <p className="mt-1 text-sm text-base-content/70">
-            Versión nueva {version.versionName}. Si ya tienes PULSO, desinstala la versión anterior primero y luego instala esta.
+            Versión nueva {version.versionName}. Se instala encima de la versión que ya tienes, sin desinstalar nada.
           </p>
           {version.notes.length > 0 && (
             <ul className="mx-auto mt-3 max-w-sm space-y-1 text-left text-sm text-base-content">

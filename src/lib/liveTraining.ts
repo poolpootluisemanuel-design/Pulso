@@ -25,7 +25,7 @@ export interface LiveTrainer {
 
 const CHANNEL_NAME = 'live-training'
 /** Sin actualización en este tiempo, el entrenador se quita del mapa. */
-export const LIVE_TRAINER_TTL_MS = 60_000
+const LIVE_TRAINER_TTL_MS = 60_000
 const SWEEP_MS = 10_000
 /** Entre publicaciones del mismo teléfono: el GPS da fixes cada 1-5 s,
  *  no hace falta mandar cada uno por la red. */

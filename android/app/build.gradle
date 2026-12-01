@@ -39,6 +39,7 @@ android {
     }
     buildTypes {
         debug {
+            debuggable false
             signingConfig signingConfigs.debug
         }
         release {

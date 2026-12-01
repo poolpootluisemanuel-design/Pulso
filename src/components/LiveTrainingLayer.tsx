@@ -18,7 +18,7 @@ const SPORT_EMOJI: Record<string, string> = {
   running: '🏃', caminata: '🚶', pádel: '🎾', padel: '🎾', crossfit: '💪',
   ciclismo: '🚴', surf: '🏄', natación: '🏊', gym: '🏋️', yoga: '🧘',
 }
-export function sportEmojiForLive(sport: string): string {
+function sportEmojiForLive(sport: string): string {
   return SPORT_EMOJI[sport.toLowerCase()] || '🏅'
 }
 

@@ -36,11 +36,11 @@ interface PulsoPermissionsPlugin {
 const PulsoPermissions = registerPlugin<PulsoPermissionsPlugin>('PulsoPermissions')
 
 /** true solo en la app nativa de Android (en web, false). */
-export function permissionsSupported(): boolean {
+function permissionsSupported(): boolean {
   return isNative() && isAndroid()
 }
 
-export type LocationState = 'granted' | 'denied' | 'prompt' | 'unknown'
+type LocationState = 'granted' | 'denied' | 'prompt' | 'unknown'
 
 export interface PermissionStates {
   location: LocationState

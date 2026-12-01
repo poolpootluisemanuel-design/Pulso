@@ -7,13 +7,12 @@
 //   - Reto completado: "🏆 Premio: <texto>" + negocio y zona.
 //   - Aún no completado: "🎁 Premio al completarlo: <texto>" como
 //     incentivo, con el negocio y su zona si los hay.
-// El negocio se resuelve fuera (getChallengePrize en
-// src/lib/challengePrizes.ts) y llega ya resuelto en `business`; si no
-// llega, solo se muestra el texto del premio.
+// El negocio llega ya resuelto en `business` (lo pasa Challenges.tsx);
+// si no llega, solo se muestra el texto del premio.
 import type { Business } from '../lib/types'
 import type { ChallengeRow } from '../lib/challengePrizes'
 
-export interface ChallengePrizeProps {
+interface ChallengePrizeProps {
   challenge: ChallengeRow
   business?: Business
   /** Si es true, el reto ya está completado y se muestra el premio

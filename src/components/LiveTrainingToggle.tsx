@@ -12,7 +12,7 @@
 import { useEffect, useState } from 'react'
 import { isLiveOptIn, publishLivePosition, setLiveOptIn, stopLivePosition } from '../lib/liveTraining'
 
-export interface LivePosition {
+interface LivePosition {
   lat: number
   lng: number
 }

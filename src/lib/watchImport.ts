@@ -98,7 +98,7 @@ export async function requestWorkoutsAccess(): Promise<boolean> {
  *  Mismo criterio que el importador GPX: misma fecha, duración casi
  *  igual (≤ 2 min) y, si ambos traen distancia, distancia casi igual
  *  (< 0.05 km). Sin distancia (gym, yoga...), pide además mismo deporte. */
-export function isDuplicateWatchSession(
+function isDuplicateWatchSession(
   s: Pick<WatchSession, 'date' | 'durationMin' | 'distanceKm' | 'sport'>,
   existing: Workout[],
 ): boolean {

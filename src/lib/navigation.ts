@@ -9,7 +9,7 @@ import { haversineKm } from './utils'
 import { routeDistanceKm } from './routes'
 import type { RecommendedRoute, RoutePoint } from './routes'
 
-export interface TurnInfo {
+interface TurnInfo {
   /** Ángulo del giro en grados: positivo = derecha, negativo = izquierda. */
   angleDeg: number
   direction: 'izquierda' | 'derecha' | 'vuelta'
@@ -17,7 +17,7 @@ export interface TurnInfo {
   distanceM: number
 }
 
-export interface NavigationState {
+interface NavigationState {
   /** Texto de la indicación principal ("Gira a la derecha en 80 m"). */
   instruction: string
   /** Dirección del próximo giro, o null si no hay giro próximo. */

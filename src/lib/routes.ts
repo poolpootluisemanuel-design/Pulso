@@ -29,9 +29,9 @@ export interface RecommendedRoute {
 export const CANCUN_CENTER: RoutePoint = { lat: 21.1619, lng: -86.8515 }
 // Centro de Isla Mujeres: en el mapa oscuro casi todo es mar gris,
 // por eso allí el mapa arranca en satélite (ver MapView).
-export const ISLA_MUJERES_CENTER: RoutePoint = { lat: 21.25, lng: -86.72 }
+const ISLA_MUJERES_CENTER: RoutePoint = { lat: 21.25, lng: -86.72 }
 
-export const ZONE_CENTERS: Record<string, RoutePoint> = {
+const ZONE_CENTERS: Record<string, RoutePoint> = {
   'Cancún centro': CANCUN_CENTER,
   'Isla Mujeres': ISLA_MUJERES_CENTER,
   'Zona Hotelera': { lat: 21.12, lng: -86.77 },
@@ -52,11 +52,6 @@ export function routesSortedByZone(zone: string): RecommendedRoute[] {
   const mine = RECOMMENDED_ROUTES.filter((r) => r.zone === zone)
   const rest = RECOMMENDED_ROUTES.filter((r) => r.zone !== zone)
   return [...mine, ...rest]
-}
-
-/** Punto de inicio de una ruta (su primer punto). */
-export function routeStartPoint(route: RecommendedRoute): RoutePoint {
-  return route.points[0]
 }
 
 /** Distancia en línea recta desde tu ubicación hasta el INICIO de la

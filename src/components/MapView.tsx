@@ -48,7 +48,7 @@ import type { Basemap } from '../lib/mapStyle'
 
 export type { Basemap }
 
-export interface MapPoint { lat: number; lng: number }
+interface MapPoint { lat: number; lng: number }
 export interface MapMarker extends MapPoint {
   key: string
   emoji: string

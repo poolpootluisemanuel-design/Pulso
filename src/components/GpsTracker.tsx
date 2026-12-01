@@ -18,7 +18,7 @@ const MapView = lazy(() => import('./MapView'))
 
 interface Point { lat: number; lng: number }
 
-export interface GpsResult {
+interface GpsResult {
   sport: string
   durationMin: number
   distanceKm: number
@@ -47,8 +47,6 @@ function loadSavedGps(): SavedGps | null {
   }
 }
 
-export { GPS_SAVED_KEY }
-
 /** Grabar con GPS: tiempo, distancia, ritmo, ruta, pausa y reanudar.
  *  Usa la API de geolocalización del navegador. Pide permiso de ubicación:
  *  sin permiso, muestra el mensaje y no graba.
@@ -57,7 +55,7 @@ export { GPS_SAVED_KEY }
  *  al volver queda en pausa, lista para reanudar donde iba.
  *  Con `guide` (ruta recomendada elegida en Rutas), la ruta
  *  se dibuja como línea teal punteada de referencia mientras grabas. */
-export default function GpsTracker({ profile, onSave, onCancel, onProgress, guide, onClearGuide, children, sheetState, onSheetStateChange, headerActions }: { profile?: Profile; onSave: (r: GpsResult) => void; onCancel: () => void; onProgress?: (p: GpsProgress) => void; guide?: RecommendedRoute | null; onClearGuide?: () => void
+export default function GpsTracker({ profile, onSave, onCancel, onProgress, guide, onClearGuide, children, sheetState, onSheetStateChange, headerActions }: { profile?: Profile; onSave: (r: GpsResult) => void | Promise<void>; onCancel: () => void; onProgress?: (p: GpsProgress) => void; guide?: RecommendedRoute | null; onClearGuide?: () => void
   /** Contenido extra al final de la hoja (Train lo usa para el
    *  resumen, el plan del coach, el registro manual, el historial y
    *  la importación: todo vive dentro de la hoja inferior). */
@@ -91,6 +89,10 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
   // Una grabación guardada se restaura en pausa: no se reanuda sola sin
   // que el usuario toque Reanudar (el navegador no daría GPS sin gesto).
   const [status, setStatus] = useState<'idle' | 'recording' | 'paused' | 'done'>(saved ? 'paused' : 'idle')
+  // Guardando el entrenamiento (doble toque): el botón se
+  // deshabilita mientras onSave está en vuelo, para no guardar
+  // dos veces el mismo GPS.
+  const [saving, setSaving] = useState(false)
   const [seconds, setSeconds] = useState(saved?.seconds || 0)
   const [distanceKm, setDistanceKm] = useState(saved?.distanceKm || 0)
   const [steps, setSteps] = useState(saved?.steps || 0)
@@ -964,8 +966,8 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
         <div className="space-y-3">
           <h4 className="font-bold text-base-content">Resumen de tu {sport.toLowerCase()}</h4>
           <p className="text-sm text-base-content/70">Tiempo: {mm}:{ss} · Distancia: {distanceKm.toFixed(2)} km · Ritmo: {paceMinKm(distanceKm, minutes)}{steps > 0 ? ` · Pasos: ${steps.toLocaleString('es-MX')}` : ''}</p>
-          <button type="button" className="btn btn-primary w-full" onClick={() => onSave({ sport, durationMin: Math.max(1, Math.round(minutes)), distanceKm: Math.round(distanceKm * 100) / 100, route: points, steps: steps > 0 ? steps : undefined })}>
-            Guardar entrenamiento
+          <button type="button" className="btn btn-primary w-full" disabled={saving} onClick={() => { if (saving) return; setSaving(true); void Promise.resolve(onSave({ sport, durationMin: Math.max(1, Math.round(minutes)), distanceKm: Math.round(distanceKm * 100) / 100, route: points, steps: steps > 0 ? steps : undefined })).finally(() => setSaving(false)) }}>
+            {saving ? 'Guardando…' : 'Guardar entrenamiento'}
           </button>
           <button type="button" className="w-full text-center text-sm text-base-content/60 underline" onClick={() => { setStatus('idle'); setSeconds(0); setDistanceKm(0); setPoints([]); setSteps(0); stepsRef.current = 0; startedAtRef.current = null; pausedTotalRef.current = 0; pausedAtRef.current = null }}>
             Descartar y volver a grabar

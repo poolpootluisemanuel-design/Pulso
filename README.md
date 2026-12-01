@@ -23,7 +23,7 @@ No vive dentro de Muse: es tu app instalada, independiente.
 | Buscar compañero | Filtros por deporte, nivel, zona y día |
 | Sesiones | Crear sesión (la fecha muestra su día de la semana para no cruzarla), cupo, apuntarse, lista de espera automática, cancelar (promueve al primero en espera) |
 | Entrenar | Registro manual y **Grabar con GPS**: tiempo, distancia, ritmo, ruta dibujada, pausa y reanudar, guardar. Historial con ruta y totales |
-| Música | **Música para entrenar con YouTube**: playlists por tipo de entrenamiento, reproductor embebido, play/pausa, o pega tu propia playlist de YouTube |
+| Música | **Música local del teléfono**: tus canciones, búsqueda, play/pausa, suena en segundo plano con la pantalla apagada |
 | Entrenador IA | **Plan semanal por deporte**: elige deporte, nivel, meta, días y minutos; te arma tareas por día con metas y progresión según tu historial; marca tareas y regístralas como entrenamiento |
 | Retos y logros | Racha de días, medallas calculadas de tus entrenamientos, retos de 7 y 30 días |
 | Comunidad | Publicar en el muro local |
@@ -54,12 +54,9 @@ Primero hay que publicarla (paso 3). Una vez publicada en tu dominio:
 > a la app la primera vez que grabes. Sin permiso, la app lo dice y
 > puedes seguir con el registro manual.
 
-> **Música:** las playlists de PULSO usan el buscador de YouTube, sin
-> API key y sin cuenta de Spotify. Si pegas tu propia playlist, queda
-> guardada solo en ese teléfono. Nota honesta: en la web del teléfono,
-> si bloqueas la pantalla o cambias de app, YouTube puede pausar la
-> música. Para reproducción en segundo plano completa haría falta
-> Spotify Premium, que es un paso aparte.
+> **Música:** solo las canciones de tu teléfono (sin YouTube ni
+> Spotify). Suena en segundo plano con la pantalla apagada gracias
+> al reproductor nativo (ExoPlayer + servicio en primer plano).
 
 > **Entrenador IA:** el plan se genera con reglas por deporte, nivel y
 > meta, ajustado con tus entrenamientos de la última semana. Es un plan
@@ -177,7 +174,7 @@ activa-propia/
 │       ├── Train.tsx           Entrenamiento manual + historial con ruta
 │       ├── GpsTracker.tsx      Grabar con GPS: tiempo, distancia, ritmo, ruta en mapa real
 │       ├── MapView.tsx         Mapa real (Leaflet + OpenStreetMap): ruta y sesiones
-│       ├── MusicPlayer.tsx     Música YouTube por tipo de entrenamiento + tu playlist
+│       ├── MusicPlayer.tsx     Música local del teléfono (reproductor nativo en segundo plano)
 │       ├── CoachPlan.tsx       Entrenador IA: formulario, plan semanal, tareas
 │       ├── Challenges.tsx      Retos y medallas
 │       ├── Community.tsx       Muro local y negocios

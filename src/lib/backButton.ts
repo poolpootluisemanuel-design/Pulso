@@ -47,7 +47,7 @@
 //   existe en web: App.tsx lo llama solo en Android.
 import { App } from '@capacitor/app'
 
-export type BackTab = 'inicio' | 'comunidad' | 'explorar' | 'perfil' | 'entrenar'
+type BackTab = 'inicio' | 'comunidad' | 'explorar' | 'perfil' | 'entrenar'
 
 /** Foto del estado de navegación que el listener lee en cada pulsación. */
 export interface BackNavState {

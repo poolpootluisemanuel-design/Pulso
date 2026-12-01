@@ -47,5 +47,3 @@ export const GUEST_PROFILE: Profile = {
   sports: [],
   availability: [],
 }
-
-export const GUEST_ACCOUNT_MSG = 'Crea tu cuenta gratis para hacer esto'

@@ -15,7 +15,7 @@
 //   (play/pause/next/previous) para que la web reaccione.
 // - En web no existe: devuelve false/null sin hacer nada (el
 //   navegador pausa el audio al bloquear la pantalla, límite web).
-// - Quien llama es MusicPlayer: al sonar (YouTube o local) arranca,
+// - Quien llama es MusicPlayer: al sonar (solo local) arranca,
 //   al pausar para. Nunca se arranca sin que suene música.
 import { registerPlugin } from '@capacitor/core'
 import type { PluginListenerHandle } from '@capacitor/core'
@@ -29,9 +29,7 @@ interface PulsoAudioPlugin {
   pausePlayer(): Promise<void>
   seekTo(options: { positionMs: number }): Promise<void>
   getPosition(): Promise<{ positionMs: number; durationMs: number; playing: boolean }>
-  // P1.6 (solo diagnóstico): última petición HTTP del reproductor.
-  getLastPlayerHttp(): Promise<{ requested: boolean; code: number; urlHash: string }>
-  addListener(eventName: string, listenerFunc: (data: { action?: string; type?: string; message?: string; httpCode?: number; urlHash?: string }) => void): Promise<PluginListenerHandle>
+  addListener(eventName: string, listenerFunc: (data: { action?: string; type?: string; message?: string }) => void): Promise<PluginListenerHandle>
 }
 
 const PulsoAudio = registerPlugin<PulsoAudioPlugin>('PulsoAudio')
@@ -86,7 +84,7 @@ export function addMediaControlListener(cb: (action: MediaControlAction) => void
 // que no se corte al salir de la app ni al apagar la pantalla. En
 // web no existe: ahí sigue el <audio> de siempre. ---
 
-/** Reproduce una URL nativa (content:// local o stream https). */
+/** Reproduce una URL nativa (content:// o file:// local). */
 export async function playNativeUrl(url: string, title: string, artist: string): Promise<void> {
   if (!audioServiceSupported()) return
   try {
@@ -128,15 +126,11 @@ export async function getNativePosition(): Promise<{ positionMs: number; duratio
 
 export type PlayerEventType = 'ended' | 'error'
 
-/** El reproductor nativo avisa cuando termina la canción o falla.
- *  En 'error', httpCode/urlHash (P1.6) son la última petición HTTP
- *  del reproductor: código de respuesta + hash corto de la URL
- *  pedida. Ausentes si el reproductor no llegó a pedir por HTTP
- *  (plugin viejo o error antes de la petición). */
-export function addPlayerEventListener(cb: (ev: { type: PlayerEventType; message?: string; httpCode?: number; urlHash?: string }) => void): Promise<PluginListenerHandle | null> {
+/** El reproductor nativo avisa cuando termina la canción o falla. */
+export function addPlayerEventListener(cb: (ev: { type: PlayerEventType; message?: string }) => void): Promise<PluginListenerHandle | null> {
   if (!audioServiceSupported()) return Promise.resolve(null)
   return PulsoAudio.addListener('playerEvent', (data) => {
     const t = (data as { type?: string }).type
-    if (t === 'ended' || t === 'error') cb({ type: t, message: (data as { message?: string }).message, httpCode: (data as { httpCode?: number }).httpCode, urlHash: (data as { urlHash?: string }).urlHash })
+    if (t === 'ended' || t === 'error') cb({ type: t, message: (data as { message?: string }).message })
   }).catch(() => null)
 }

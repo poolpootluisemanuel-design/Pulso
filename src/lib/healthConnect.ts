@@ -18,7 +18,7 @@
 //   Connect". Eso se le explica en la pantalla, no se puede forzar.
 import { Health } from '@capgo/capacitor-health'
 
-export interface HealthAvailability {
+interface HealthAvailability {
   available: boolean
   reason: string | null
 }

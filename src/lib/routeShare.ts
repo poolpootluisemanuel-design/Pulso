@@ -20,13 +20,13 @@
 // workout en vez de la polilínea reducida.
 import type { Post, Workout } from './types'
 
-export const ROUTE_MARKER_PREFIX = '[recorrido:'
+const ROUTE_MARKER_PREFIX = '[recorrido:'
 const MAX_POST_CHARS = 950
 const MAX_ROUTE_POINTS = 40
 
-export type LatLng = { lat: number; lng: number }
+type LatLng = { lat: number; lng: number }
 
-export interface ParsedRoutePost {
+interface ParsedRoutePost {
   workoutId: string
   sport: string
   distanceKm?: number
@@ -52,7 +52,7 @@ function encodeSigned(n: number): string {
   return out + String.fromCharCode(v + 63)
 }
 
-export function encodePolyline(route: LatLng[]): string {
+function encodePolyline(route: LatLng[]): string {
   let lastLat = 0
   let lastLng = 0
   let out = ''
@@ -66,7 +66,7 @@ export function encodePolyline(route: LatLng[]): string {
   return out
 }
 
-export function decodePolyline(str: string): LatLng[] | null {
+function decodePolyline(str: string): LatLng[] | null {
   try {
     const out: LatLng[] = []
     let i = 0
@@ -105,7 +105,7 @@ export function decodePolyline(str: string): LatLng[] | null {
 }
 
 /** Reduce la ruta a como mucho `max` puntos (muestreo uniforme, con primero y último). */
-export function downsampleRoute(route: LatLng[], max: number = MAX_ROUTE_POINTS): LatLng[] {
+function downsampleRoute(route: LatLng[], max: number = MAX_ROUTE_POINTS): LatLng[] {
   if (!route || route.length <= max) return route || []
   const out: LatLng[] = []
   for (let i = 0; i < max; i++) {

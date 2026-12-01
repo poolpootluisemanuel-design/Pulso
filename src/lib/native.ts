@@ -13,7 +13,7 @@ export function isNative(): boolean {
 }
 
 /** 'android' | 'ios' | 'web' */
-export function nativePlatform(): string {
+function nativePlatform(): string {
   try {
     return Capacitor.getPlatform()
   } catch {

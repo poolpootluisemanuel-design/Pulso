@@ -343,9 +343,9 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
   // avanzar la cola igual que el onEnded del <audio>, o pausar si
   // la canción local falló. El handler vive en un ref para no
   // re-suscribirse con valores desfasados.
-  const playerEventRef = useRef<(ev: { type: PlayerEventType; message?: string; httpCode?: number; urlHash?: string }) => void>(() => undefined)
+  const playerEventRef = useRef<(ev: { type: PlayerEventType; message?: string }) => void>(() => undefined)
   useEffect(() => {
-    playerEventRef.current = (ev: { type: PlayerEventType; message?: string; httpCode?: number; urlHash?: string }) => {
+    playerEventRef.current = (ev: { type: PlayerEventType; message?: string }) => {
       if (ev.type === 'ended') {
         if (localTracks.length > 1) {
           playLocal((localIndex + 1) % localTracks.length)
