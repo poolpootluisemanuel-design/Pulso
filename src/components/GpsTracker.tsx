@@ -861,6 +861,25 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
   ] : currentPos ? [
     { key: 'yo', lat: currentPos.lat, lng: currentPos.lng, emoji: '', color: '#2B7FFF', popupHtml: '<b>Estás aquí</b>', kind: 'you' as const },
   ] : []
+  // Hoja inferior (T2): la misma hoja de Sesiones → Mapa, con sus 3
+  // estados (contraída ~76 px / media 42% / expandida 85%, en
+  // escritorio panel lateral de ~380 px). En contraída sigue
+  // visible el progreso en vivo (tiempo · distancia), para no
+  // perder la grabación de vista. El estado lo controla Train
+  // (lo sube a expandida al guardar, para mostrar la tarjeta de
+  // publicar); sin control, la hoja se maneja sola. Vive ANTES de
+  // `routeMap` porque MapView necesita saber si la tarjeta de
+  // estadísticas flota (ver `statsCardFloating`).
+  const [innerSheet, setInnerSheet] = useState<SheetState>('medium')
+  const sheet = sheetState ?? innerSheet
+  function setSheet(next: SheetState) {
+    if (onSheetStateChange) onSheetStateChange(next)
+    else setInnerSheet(next)
+  }
+  // Tarjeta de estadísticas flotando sobre el mapa: solo grabando o
+  // en pausa con la hoja contraída (H1 diseñador). Se pasa a MapView
+  // para que la fila de atribución suba y no quede tapada.
+  const statsCardFloating = (status === 'recording' || status === 'paused') && sheet === 'collapsed'
   const routeMap = (
     <Suspense fallback={<div className="flex h-full items-center justify-center bg-[#EFEAE2] text-sm font-bold text-night">🗺️ Cargando mapa…</div>}>
       <MapView
@@ -875,23 +894,11 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
         defaultBasemap={guide?.zone === 'Isla Mujeres' ? 'satellite' : 'dark'}
         offlineNote="📶 Sin internet: el mapa no carga las calles, pero tu ruta se sigue grabando con GPS."
         immersive
+        statsCardFloating={statsCardFloating}
       />
     </Suspense>
   )
 
-  // Hoja inferior (T2): la misma hoja de Sesiones → Mapa, con sus 3
-  // estados (contraída ~76 px / media 42% / expandida 85%, en
-  // escritorio panel lateral de ~380 px). En contraída sigue
-  // visible el progreso en vivo (tiempo · distancia), para no
-  // perder la grabación de vista. El estado lo controla Train
-  // (lo sube a expandida al guardar, para mostrar la tarjeta de
-  // publicar); sin control, la hoja se maneja sola.
-  const [innerSheet, setInnerSheet] = useState<SheetState>('medium')
-  const sheet = sheetState ?? innerSheet
-  function setSheet(next: SheetState) {
-    if (onSheetStateChange) onSheetStateChange(next)
-    else setInnerSheet(next)
-  }
   const gpsBadge = status === 'recording'
     ? { cls: 'badge-error', label: '● Grabando' }
     : status === 'paused'
@@ -980,7 +987,7 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
             arriba están la pastilla (safe-area+10 px) y los controles
             derechos del mapa (safe-area+58 px; la columna izquierda
             va a 96 px). El markup de la tarjeta vive en `statsCard`. */}
-        {(status === 'recording' || status === 'paused') && sheet === 'collapsed' && (
+        {(statsCardFloating) && (
           <div className="absolute bottom-12 left-2 right-2 z-20">{statsCard}</div>
         )}
       </div>

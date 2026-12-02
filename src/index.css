@@ -224,6 +224,17 @@ input, select, textarea { font-size: 16px; }
 .pulso-map .maplibregl-ctrl-group button:hover { background: #E63946; }
 .pulso-map .maplibregl-ctrl-attrib { background: rgba(10,27,46,.75); color: rgba(255,255,255,.7); font-size: 10px; }
 .pulso-map .maplibregl-ctrl-attrib a { color: #14B8A6; }
+/* Atribución Mapbox y hoja de fuentes del mapa (Mapbox Streets v12):
+   el logo de Mapbox y «Improve this map» van junto a la atribución
+   de MapLibre, abajo a la derecha; la tarjetita de fuentes usa la
+   paleta PULSO (marfil/rosa) como el resto de tarjetas. */
+.pulso-map .pulso-mapbox-badge { background: rgba(255,249,240,.95); color: #0A1B2E; border: 1px solid rgba(10,27,46,.2); }
+/* Enlaces del badge y de la hoja de fuentes en #B03A5C (5.56:1 sobre
+   marfil, AA): el #D14D72 daba 4.0:1 a 10-11 px. El rosa #D14D72 se
+   conserva para la ruta y los botones (ver lib/mapStyle.ts). */
+.pulso-map .pulso-mapbox-badge a { color: #B03A5C; }
+.pulso-map-sources { background: #FFF9F0; color: #0A1B2E; }
+.pulso-map-sources a { color: #B03A5C; }
 .pulso-map .maplibregl-popup-content { background: #0A1B2E; color: #fff; border-radius: 12px; padding: 10px 12px; box-shadow: 0 4px 16px rgba(10,27,46,.5); }
 .pulso-map .maplibregl-popup-tip { border-top-color: #0A1B2E; }
 .pulso-map .maplibregl-popup-close-button { color: #fff; }

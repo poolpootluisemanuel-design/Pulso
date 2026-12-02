@@ -1,15 +1,19 @@
 // Mapa deportivo de PULSO con MapLibre GL.
-// - Fondo principal: OpenFreeMap Liberty (tiles vectoriales de
-//   OpenStreetMap, gratis y sin llave). Verificado en el teléfono de
-//   Luis (Galaxy A56) a zoom 16, 18 y 19: calles, nombres en español,
-//   parques, costa y edificios se ven bien, sin zonas en blanco. Los
-//   colores PULSO (mar turquesa, parques menta) se aplican sobre el
-//   estilo al cargar (ver lib/mapStyle.ts).
-// - Respaldo: si el estilo deportivo falla de verdad (error de estilo
-//   o no carga en 20 s), el mapa cambia UNA vez a satélite de Esri y
-//   avisa con un texto corto. La primera carga tarda unos segundos:
-//   eso no dispara el respaldo. Un error del mapa nunca toca el GPS,
-//   que vive fuera de este componente (GpsTracker).
+// - Fondo principal: Mapbox Streets v12 (vectorial, con token
+//   VITE_MAPBOX_TOKEN; sin token usa OpenFreeMap Liberty directo).
+//   Verificado en el teléfono de Luis (Galaxy A56) a zoom 16, 18 y 19:
+//   calles, nombres en español, parques, costa y edificios se ven
+//   bien, sin zonas en blanco. Los colores PULSO (mar turquesa) se
+//   aplican sobre el estilo al cargar (ver lib/mapStyle.ts).
+// - Respaldo en cadena: si el estilo deportivo falla de verdad (error
+//   de estilo o no carga en 20 s), primero pasa a OpenFreeMap Liberty
+//   y, si ese también falla, a satélite de Esri, un solo intento por
+//   paso y por montaje, y avisa con un texto corto a qué fondo cambió.
+//   Tres errores de tile con 401/403 acumulados (token revocado, cuota
+//   agotada) disparan el mismo respaldo; un tile suelto por red, no.
+//   La primera carga tarda unos segundos: eso no dispara el respaldo.
+//   Un error del mapa nunca toca el GPS, que vive fuera de este
+//   componente (GpsTracker).
 // - ANTES era Esri World Dark Gray / satélite. El satélite se conserva
 //   como alternativa y el oscuro como tercera opción.
 // - 3D REAL (estilo Strava): pitch (inclinación) y bearing (rotación)
@@ -34,12 +38,15 @@ import {
   BASEMAP_KEY,
   GUIDE_COLOR,
   GUIDE_WIDTH,
+  LIBERTY_STYLE_URL,
+  mapboxTransformRequest,
   resolveInitialBasemap,
   ROUTE_CASING_COLOR,
   ROUTE_CASING_WIDTH,
   ROUTE_COLOR,
   ROUTE_WIDTH,
   SPORT_FALLBACK,
+  sportStyleIsMapbox,
   START_MARKER_COLOR,
   styleFor,
   STYLE_LOAD_TIMEOUT_MS,
@@ -64,10 +71,20 @@ export interface MapMarker extends MapPoint {
 // que quien lo necesite no tenga que importar todo el mapa).
 export { CANCUN_CENTER }
 
-// Los estilos viven en lib/mapStyle.ts: 'sport' es OpenFreeMap Liberty
-// (vectorial, fondo principal), 'satellite' es Esri World Imagery y
-// 'dark' es Esri Canvas Dark Gray (respaldo y tercera opción).
+// Los estilos viven en lib/mapStyle.ts: 'sport' es Mapbox Streets v12
+// (vectorial, fondo principal; Liberty si no hay token), 'satellite'
+// es Esri World Imagery y 'dark' es Esri Canvas Dark Gray (respaldo
+// y tercera opción).
 // Esri usa /tile/{z}/{y}/{x} (y antes que x), al revés que OSM.
+
+// Errores de tile con 401/403 acumulados para disparar el respaldo.
+// N=3: un error suelto puede ser un tile malo o un fallo transitorio
+// de red, pero tres errores de autenticación acumulados en el fondo
+// deportivo dicen que el token está revocado o la cuota agotada, no
+// que falló la red. El contador es acumulativo (no exige que sean
+// seguidos sin un tile bueno en medio); se resetea al cambiar de
+// fondo o al cargar el estilo.
+const TILE_AUTH_ERROR_LIMIT = 3
 
 function routeGeo(points: MapPoint[]): FeatureCollection {
   return {
@@ -146,6 +163,10 @@ export default function MapView({
   // de la barra de estado ni de la pastilla flotante. Sin immersive,
   // todo queda como antes (tarjeta con altura en px).
   immersive = false,
+  // Tarjeta de estadísticas flotando sobre el mapa (GpsTracker: solo
+  // grabando/en pausa con la hoja contraída). La fila de atribución
+  // sube por encima de ella (ver JSX abajo).
+  statsCardFloating = false,
 }: {
   center?: MapPoint
   zoom?: number
@@ -165,6 +186,10 @@ export default function MapView({
   focusKey?: number
   /** Modo inmersivo: altura 100% del contenedor, sin estilo de tarjeta. */
   immersive?: boolean
+  /** La tarjeta de estadísticas flota sobre el mapa (grabando/en pausa
+   *  con la hoja contraída): la fila de atribución y el aviso suben
+   *  para no taparla ni quedar tapados por ella. */
+  statsCardFloating?: boolean
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
@@ -216,17 +241,36 @@ export default function MapView({
   })
   const basemapRef = useRef(basemap)
   basemapRef.current = basemap
-  // Carga del estilo y respaldo: el overlay "Cargando mapa…" se quita
-  // cuando el estilo carga (style.load). Si el estilo deportivo no
-  // carga en 20 s o da un error de estilo/fuente, se cambia UNA sola
-  // vez por montaje a satélite de Esri y se avisa. Los errores de un
-  // tile suelto no disparan el respaldo. La grabación GPS vive fuera
-  // de este componente y nunca se ve afectada.
+  // Carga del estilo y respaldo en cadena Mapbox → Liberty → satélite:
+  // el overlay "Cargando mapa…" se quita cuando el estilo carga
+  // (style.load). Si el estilo deportivo no carga en 20 s, da un error
+  // de estilo/fuente o acumula 3 errores de tile con 401/403, se pasa
+  // al siguiente fondo de la cadena (un solo intento por paso y por
+  // montaje) y se avisa a qué fondo cambió. Los errores de un tile
+  // suelto por red no disparan el respaldo. La grabación GPS vive
+  // fuera de este componente y nunca se ve afectada.
   const [styleLoaded, setStyleLoaded] = useState(false)
   const [fallbackNotice, setFallbackNotice] = useState<string | null>(null)
+  // ¿El fondo deportivo activo es Mapbox? (para la atribución: el
+  // logo de Mapbox y «Improve this map» solo se muestran con Mapbox).
+  // Espejo en estado de sportVariantRef, que manda en el respaldo.
+  const [sportIsMapbox, setSportIsMapbox] = useState(() => sportStyleIsMapbox())
+  // Hoja de fuentes de datos de los mapas (botón ⓘ junto a la atribución).
+  const [showSources, setShowSources] = useState(false)
   const styleLoadedRef = useRef(false)
-  const fallbackTriedRef = useRef(false)
+  // Paso del respaldo ya usado este montaje: 0 = ninguno, 1 = ya se
+  // pasó a Liberty, 2 = ya se pasó a satélite (sin más pasos).
+  const fallbackStepRef = useRef(0)
+  // Qué variante del fondo deportivo está activa: Mapbox (con token)
+  // o Liberty (sin token, o tras el primer paso del respaldo).
+  const sportVariantRef = useRef<'mapbox' | 'liberty'>(sportStyleIsMapbox() ? 'mapbox' : 'liberty')
+  // Errores de tile con 401/403 acumulados en el fondo deportivo.
+  const tileAuthErrorCountRef = useRef(0)
   const styleTimerRef = useRef<number | null>(null)
+  // Timer del aviso de respaldo: guardado en ref para limpiarlo antes
+  // de rearmar (si fallbackToNext corre dos veces en <8 s, el primer
+  // timer no debe borrar el segundo aviso).
+  const fallbackNoticeTimerRef = useRef<number | null>(null)
   function setStyleLoadedBoth(v: boolean) {
     styleLoadedRef.current = v
     setStyleLoaded(v)
@@ -237,16 +281,49 @@ export default function MapView({
       styleTimerRef.current = null
     }
   }
-  function fallbackToSatellite() {
-    if (fallbackTriedRef.current) return
-    fallbackTriedRef.current = true
+  function showFallbackNotice(msg: string) {
+    if (fallbackNoticeTimerRef.current !== null) {
+      window.clearTimeout(fallbackNoticeTimerRef.current)
+    }
+    setFallbackNotice(msg)
+    fallbackNoticeTimerRef.current = window.setTimeout(() => {
+      fallbackNoticeTimerRef.current = null
+      setFallbackNotice(null)
+    }, 8000)
+  }
+  function clearFallbackNotice() {
+    if (fallbackNoticeTimerRef.current !== null) {
+      window.clearTimeout(fallbackNoticeTimerRef.current)
+      fallbackNoticeTimerRef.current = null
+    }
+    setFallbackNotice(null)
+  }
+  function resetTileAuthErrors() {
+    tileAuthErrorCountRef.current = 0
+  }
+  function fallbackToNext() {
+    if (fallbackStepRef.current >= 2) return
     clearStyleTimer()
-    setFallbackNotice('El mapa deportivo no cargó; usando satélite.')
-    window.setTimeout(() => setFallbackNotice(null), 8000)
+    resetTileAuthErrors()
+    setStyleLoadedBoth(false)
+    const map = mapRef.current
+    if (sportVariantRef.current === 'mapbox' && fallbackStepRef.current === 0) {
+      fallbackStepRef.current = 1
+      sportVariantRef.current = 'liberty'
+      setSportIsMapbox(false)
+      showFallbackNotice('Mapbox no cargó; usando OpenFreeMap.')
+      if (map) {
+        try { map.setStyle(LIBERTY_STYLE_URL) } catch { /* noop */ }
+      }
+      // Si Liberty tampoco carga, el temporizador dispara el paso a satélite.
+      armStyleTimeout()
+      return
+    }
+    fallbackStepRef.current = 2
+    setSportIsMapbox(false)
+    showFallbackNotice('Mapa deportivo no cargó; usando satélite.')
     setBasemap(SPORT_FALLBACK)
     try { localStorage.setItem(BASEMAP_KEY, SPORT_FALLBACK) } catch { /* sin localStorage */ }
-    const map = mapRef.current
-    setStyleLoadedBoth(false)
     if (map) {
       try { map.setStyle(styleFor(SPORT_FALLBACK)) } catch { /* noop */ }
     }
@@ -258,7 +335,7 @@ export default function MapView({
     clearStyleTimer()
     styleTimerRef.current = window.setTimeout(() => {
       if (basemapRef.current === 'sport' && !styleLoadedRef.current) {
-        if (!fallbackTriedRef.current) fallbackToSatellite()
+        if (fallbackStepRef.current < 2) fallbackToNext()
         // Si el usuario volvió a elegir el deportivo a mano tras un
         // fallo, no se vuelve a cambiar de fondo, pero tampoco se deja
         // el overlay tapando el mapa para siempre.
@@ -304,6 +381,11 @@ export default function MapView({
         // Isla Mujeres a 16, 18 y 19).
         maxZoom: 19,
         attributionControl: { compact: true },
+        // Reescribe las URLs mapbox:// del estilo Streets v12 a
+        // api.mapbox.com con el token (ver lib/mapStyle.ts). Sin esto
+        // el mapa Mapbox sale en blanco. Liberty, Esri y los tiles
+        // propios pasan tal cual.
+        transformRequest: mapboxTransformRequest,
         dragRotate: true,
         touchPitch: true,
         touchZoomRotate: true,
@@ -325,24 +407,35 @@ export default function MapView({
       return
     }
     // Estilo cargado: se quita el overlay "Cargando mapa…" y, si es el
-    // deportivo, se aplican los colores PULSO (mar turquesa, parques
-    // menta). También se dispara al cambiar de fondo con setStyle.
+    // deportivo, se aplican los colores PULSO (mar turquesa). También
+    // se dispara al cambiar de fondo con setStyle. El contador de
+    // errores de tile con 401/403 se resetea: el estilo cargó bien.
     map.on('style.load', () => {
       clearStyleTimer()
+      resetTileAuthErrors()
       setStyleLoadedBoth(true)
-      if (basemapRef.current === 'sport') applyPulsoPaint(map)
+      if (basemapRef.current === 'sport') applyPulsoPaint(map, sportVariantRef.current)
     })
     // Error real del estilo o de sus fuentes (glifos, sprites): el
-    // mapa cambia una sola vez a satélite. Los errores de un tile
-    // suelto no cuentan (esos eventos traen `tile`) y la primera
-    // carga lenta tampoco: la cubre el temporizador de 20 s.
+    // mapa avanza un paso en el respaldo en cadena. Los errores de
+    // tile con 401/403 cuentan aparte (ver TILE_AUTH_ERROR_LIMIT):
+    // antes se ignoraban todos los eventos con `tile` y un token
+    // revocado o una cuota agotada dejaba el mapa con fondo vacío
+    // sin respaldo. Los errores de tile sueltos por red (sin status
+    // 401/403) siguen sin disparar el respaldo.
     map.on('error', (e) => {
-      if (basemapRef.current !== 'sport' || fallbackTriedRef.current) return
+      if (basemapRef.current !== 'sport' || fallbackStepRef.current >= 2) return
       const ev = e as unknown as { tile?: unknown; error?: { status?: number; message?: string } }
-      if (ev.tile) return
+      if (ev.tile) {
+        if (ev.error?.status === 401 || ev.error?.status === 403) {
+          tileAuthErrorCountRef.current += 1
+          if (tileAuthErrorCountRef.current >= TILE_AUTH_ERROR_LIMIT) fallbackToNext()
+        }
+        return
+      }
       const msg = ev.error?.message || ''
       if (ev.error?.status !== undefined || /style|sprite|glyph/i.test(msg)) {
-        fallbackToSatellite()
+        fallbackToNext()
       }
     })
     if (basemapRef.current === 'sport') armStyleTimeout()
@@ -401,6 +494,7 @@ export default function MapView({
     return () => {
       ro.disconnect()
       clearStyleTimer()
+      clearFallbackNotice()
       map.remove()
       mapRef.current = null
       markersRef.current = []
@@ -557,16 +651,22 @@ export default function MapView({
   }
 
   // Cambiar fondo Deportivo / Oscuro / Satélite: se guarda la elección.
-  // Al pasar al deportivo se arma el temporizador de respaldo por si
+  // Al pasar al deportivo se reinicia el respaldo en cadena (un solo
+  // intento por paso y por montaje, pero elegirlo a mano tras un fallo
+  // vuelve a intentarlo) y se arma el temporizador de respaldo por si
   // el estilo no carga; al salir de él se desarma.
   function switchBasemap(next: Basemap) {
     if (next === basemap) return
     setBasemap(next)
     try { localStorage.setItem(BASEMAP_KEY, next) } catch { /* sin localStorage */ }
+    resetTileAuthErrors()
+    setSportIsMapbox(next === 'sport' ? sportStyleIsMapbox() : false)
     const map = mapRef.current
     if (map) map.setStyle(styleFor(next))
     if (next === 'sport') {
       setStyleLoadedBoth(false)
+      fallbackStepRef.current = 0
+      sportVariantRef.current = sportStyleIsMapbox() ? 'mapbox' : 'liberty'
       armStyleTimeout()
     } else {
       clearStyleTimer()
@@ -582,8 +682,20 @@ export default function MapView({
     )
   }
 
+  // Botón «Seguirme» visible: la fila de atribución Mapbox sube para
+  // no taparlo (ver JSX abajo).
+  const showFollowBtn = follow && points && points.length > 0 && !following
+  // H7: en mapa no inmersivo bajo (por defecto 220 px) la columna de
+  // 5 botones de 44 px (5×44 = 220) recorta «Girar» y la fila de
+  // atribución (bottom-8, ~36 px de alto) le pisa ~4 px. Con altura
+  // < 300 px los botones pasan a 28 px (5×28 = 140 + top-2 = 148):
+  // «Girar» queda entero y la fila queda libre. El mapa inmersivo y
+  // el de 320 px conservan los 44 px táctiles.
+  const compactControls = !immersive && height < 300
+  const ctrlBtnH = compactControls ? 'h-7' : 'h-11'
+
   return (
-    <div className={immersive ? 'flex h-full flex-col' : undefined}>
+    <div className={immersive ? 'relative flex h-full flex-col' : 'relative'}>
       {!online && offlineNote && (
         <p role="alert" className="alert alert-warning mb-2 rounded-3xl px-3 py-2 text-center text-xs font-semibold shadow-md">{offlineNote}</p>
       )}
@@ -601,9 +713,14 @@ export default function MapView({
             🗺️ Cargando mapa…
           </div>
         )}
+        {/* Aviso de respaldo: sin nowrap (a 320 px se cortaba) y con
+            ancho máximo; sube a bottom-12 cuando «Seguirme» está
+            visible (antes lo tapaba 8 s) y a bottom-[14rem] con la
+            tarjeta de estadísticas flotando (por encima de la fila
+            de atribución, que está a bottom-[11rem]). */}
         {fallbackNotice && (
-          <button type="button" onClick={() => setFallbackNotice(null)}
-            className="absolute bottom-2 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded-full bg-night/90 px-3 py-1.5 text-[11px] font-bold text-white shadow-lg">
+          <button type="button" onClick={clearFallbackNotice}
+            className={`absolute left-1/2 z-30 max-w-[calc(100%-1rem)] -translate-x-1/2 rounded-full bg-night/90 px-3 py-1.5 text-center text-[11px] font-bold text-white shadow-lg ${statsCardFloating ? 'bottom-[14rem]' : showFollowBtn ? 'bottom-12' : 'bottom-2'}`}>
             {fallbackNotice} ✕
           </button>
         )}
@@ -643,25 +760,66 @@ export default function MapView({
             el mapa, así que nunca la tapa en ningún estado. */}
         <div className="pulso-map-controls-top absolute right-2 top-2 z-10 flex flex-col divide-y divide-base-300 overflow-hidden rounded-2xl bg-base-100/95 shadow-lg">
           <button type="button" onClick={() => zoomBy(1)} aria-label="Acercar el mapa"
-            className="flex h-11 w-28 items-center justify-center text-lg font-black text-base-content">+</button>
+            className={`flex ${ctrlBtnH} w-28 items-center justify-center text-lg font-black text-base-content`}>+</button>
           <button type="button" onClick={() => zoomBy(-1)} aria-label="Alejar el mapa"
-            className="flex h-11 w-28 items-center justify-center text-lg font-black text-base-content">−</button>
+            className={`flex ${ctrlBtnH} w-28 items-center justify-center text-lg font-black text-base-content`}>−</button>
           {points !== undefined && (
             <button type="button" onClick={locateMe} disabled={(!points || points.length === 0) && !userPosition} aria-label="Centrar en mi ubicación"
-              className="flex h-11 w-28 items-center justify-center gap-1 text-xs font-black text-base-content disabled:opacity-40">◎ Ubicación</button>
+              className={`flex ${ctrlBtnH} w-28 items-center justify-center gap-1 text-xs font-black text-base-content disabled:opacity-40`}>◎ Ubicación</button>
           )}
           <button type="button" onClick={toggle3d} aria-label="Cambiar vista 2D o 3D"
-            className={`flex h-11 w-28 items-center justify-center text-xs font-black ${is3d ? 'bg-pulso text-night' : 'text-base-content'}`}>
+            className={`flex ${ctrlBtnH} w-28 items-center justify-center text-xs font-black ${is3d ? 'bg-pulso text-night' : 'text-base-content'}`}>
             {is3d ? '3D ✓' : '2D'}
           </button>
           <button type="button" onClick={() => rotate(45)} onDoubleClick={resetNorth}
             title="Tocar: girar 45° · Doble toque: volver al norte"
             aria-label="Girar el mapa (doble toque para volver al norte)"
-            className="flex h-11 w-28 items-center justify-center gap-1 text-xs font-black text-base-content">⟳ Girar</button>
+            className={`flex ${ctrlBtnH} w-28 items-center justify-center gap-1 text-xs font-black text-base-content`}>⟳ Girar</button>
+        </div>
+        {/* Atribución Mapbox + fuentes: el logo de Mapbox y el enlace
+            «Improve this map» solo se muestran con el fondo deportivo
+            Mapbox, junto a la atribución de MapLibre (abajo a la
+            derecha, encima de ella, sin tapar controles ni la hoja).
+            El botón ⓘ abre la tarjetita de fuentes de datos. Con la
+            tarjeta de estadísticas flotando (grabando + hoja
+            contraída, ~95-110 px a bottom-12), la fila sube a
+            bottom-[11rem] para quedar visible sin taparla. */}
+        <div className={`absolute right-2 z-10 flex items-end gap-1.5 ${statsCardFloating ? 'bottom-[11rem]' : showFollowBtn ? 'bottom-[4.5rem]' : 'bottom-8'}`}>
+          {basemap === 'sport' && sportIsMapbox && (
+            <span className="pulso-mapbox-badge flex items-center gap-1.5 rounded-full px-2 py-2 text-[10px] font-bold shadow-lg">
+              {/* Wordmark oficial de Mapbox (icono + texto): paths
+                  literales de mapbox-gl-js (mapbox-gl.css,
+                  .mapboxgl-ctrl-logo, api.mapbox.com), versión
+                  v2.2.0. OJO: la v3.33.0 trae los dos arcos corruptos
+                  (un '0' de más: '0 0013.13' y '0 000-4.16'), que un
+                  parser SVG estricto rechaza y deja el logo roto; la
+                  v2.2.0 trae las formas válidas ('0 013.13' y
+                  '0 00-4.16'), misma geometría. Relleno #0E1012: la
+                  guía de marca pide el logo negro sobre fondo claro
+                  (el blanco del CSS es para ir sobre el mapa). Sin el
+                  halo del CSS: sobre la pastilla marfil no hace falta.
+                  fillRule evenodd: los contadores de las letras y el
+                  calado del pin lo exigen. Verificado por render. */}
+              <a href="https://www.mapbox.com/" target="_blank" rel="noreferrer" aria-label="Mapbox" className="flex items-center">
+                <svg width="46" height="12" viewBox="0 0 88 23" fill="#0E1012" fillRule="evenodd" aria-hidden="true">
+                  <path d="M11.5 2.25c5.105 0 9.25 4.145 9.25 9.25s-4.145 9.25-9.25 9.25-9.25-4.145-9.25-9.25 4.145-9.25 9.25-9.25zM6.997 15.983c-.051-.338-.828-5.802 2.233-8.873a4.395 4.395 0 013.13-1.28c1.27 0 2.49.51 3.39 1.42.91.9 1.42 2.12 1.42 3.39 0 1.18-.449 2.301-1.28 3.13C12.72 16.93 7 16 7 16l-.003-.017zM15.3 10.5l-2 .8-.8 2-.8-2-2-.8 2-.8.8-2 .8 2 2 .8z" />
+                  <path d="M50.63 8c.13 0 .23.1.23.23V9c.7-.76 1.7-1.18 2.73-1.18 2.17 0 3.95 1.85 3.95 4.17s-1.77 4.19-3.94 4.19c-1.04 0-2.03-.43-2.74-1.18v3.77c0 .13-.1.23-.23.23h-1.4c-.13 0-.23-.1-.23-.23V8.23c0-.12.1-.23.23-.23h1.4zm-3.86.01c.01 0 .01 0 .01-.01.13 0 .22.1.22.22v7.55c0 .12-.1.23-.23.23h-1.4c-.13 0-.23-.1-.23-.23V15c-.7.76-1.69 1.19-2.73 1.19-2.17 0-3.94-1.87-3.94-4.19 0-2.32 1.77-4.19 3.94-4.19 1.03 0 2.02.43 2.73 1.18v-.75c0-.12.1-.23.23-.23h1.4zm26.375-.19a4.24 4.24 0 00-4.16 3.29c-.13.59-.13 1.19 0 1.77a4.233 4.233 0 004.17 3.3c2.35 0 4.26-1.87 4.26-4.19 0-2.32-1.9-4.17-4.27-4.17zM60.63 5c.13 0 .23.1.23.23v3.76c.7-.76 1.7-1.18 2.73-1.18 1.88 0 3.45 1.4 3.84 3.28.13.59.13 1.2 0 1.8-.39 1.88-1.96 3.29-3.84 3.29-1.03 0-2.02-.43-2.73-1.18v.77c0 .12-.1.23-.23.23h-1.4c-.13 0-.23-.1-.23-.23V5.23c0-.12.1-.23.23-.23h1.4zm-34 11h-1.4c-.13 0-.23-.11-.23-.23V8.22c.01-.13.1-.22.23-.22h1.4c.13 0 .22.11.23.22v.68c.5-.68 1.3-1.09 2.16-1.1h.03c1.09 0 2.09.6 2.6 1.55.45-.95 1.4-1.55 2.44-1.56 1.62 0 2.93 1.25 2.9 2.78l.03 5.2c0 .13-.1.23-.23.23h-1.41c-.13 0-.23-.11-.23-.23v-4.59c0-.98-.74-1.71-1.62-1.71-.8 0-1.46.7-1.59 1.62l.01 4.68c0 .13-.11.23-.23.23h-1.41c-.13 0-.23-.11-.23-.23v-4.59c0-.98-.74-1.71-1.62-1.71-.85 0-1.54.79-1.6 1.8v4.5c0 .13-.1.23-.23.23zm53.615 0h-1.61c-.04 0-.08-.01-.12-.03-.09-.06-.13-.19-.06-.28l2.43-3.71-2.39-3.65a.213.213 0 01-.03-.12c0-.12.09-.21.21-.21h1.61c.13 0 .24.06.3.17l1.41 2.37 1.4-2.37a.34.34 0 01.3-.17h1.6c.04 0 .08.01.12.03.09.06.13.19.06.28l-2.37 3.65 2.43 3.7c0 .05.01.09.01.13 0 .12-.09.21-.21.21h-1.61c-.13 0-.24-.06-.3-.17l-1.44-2.42-1.44 2.42a.34.34 0 01-.3.17zm-7.12-1.49c-1.33 0-2.42-1.12-2.42-2.51 0-1.39 1.08-2.52 2.42-2.52 1.33 0 2.42 1.12 2.42 2.51 0 1.39-1.08 2.51-2.42 2.52zm-19.865 0c-1.32 0-2.39-1.11-2.42-2.48v-.07c.02-1.38 1.09-2.49 2.4-2.49 1.32 0 2.41 1.12 2.41 2.51 0 1.39-1.07 2.52-2.39 2.53zm-8.11-2.48c-.01 1.37-1.09 2.47-2.41 2.47s-2.42-1.12-2.42-2.51c0-1.39 1.08-2.52 2.4-2.52 1.33 0 2.39 1.11 2.41 2.48l.02.08zm18.12 2.47c-1.32 0-2.39-1.11-2.41-2.48v-.06c.02-1.38 1.09-2.48 2.41-2.48s2.42 1.12 2.42 2.51c0 1.39-1.09 2.51-2.42 2.51z" />
+                </svg>
+              </a>
+              <span aria-hidden="true" className="opacity-50">·</span>
+              <a href="https://www.mapbox.com/feedback/" target="_blank" rel="noreferrer">Improve this map</a>
+            </span>
+          )}
+          {/* ⓘ de fuentes a 36 px (h-9 w-9) con fondo marfil y texto
+              night: se distingue de la ⓘ compacta oscura de MapLibre. */}
+          <button type="button" onClick={() => setShowSources((v) => !v)} aria-label="Fuentes de datos de los mapas" aria-expanded={showSources}
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-night/20 bg-[#FFF9F0] text-sm font-black text-night shadow-lg">
+            ⓘ
+          </button>
         </div>
         {/* Seguimiento soltado al arrastrar: botón para volver a
             centrarte en tu posición en vivo. */}
-        {follow && points && points.length > 0 && !following && (
+        {showFollowBtn && (
           <button
             type="button"
             onClick={() => {
@@ -677,6 +835,29 @@ export default function MapView({
           </button>
         )}
       </div>
+      {/* Hoja de fuentes de datos de los mapas: vive fuera del
+          contenedor del mapa (que tiene overflow-hidden y la
+          recortaría en mapas bajos) y se ancla abajo a la derecha
+          del envoltorio, con la paleta PULSO (marfil/rosa). */}
+      {showSources && (
+        <div role="dialog" aria-label="Fuentes de datos de los mapas"
+          className={`pulso-map-sources absolute right-2 z-30 w-64 max-w-[calc(100%-1rem)] rounded-2xl border border-night/20 p-3 text-left shadow-xl ${statsCardFloating ? 'bottom-[11rem]' : 'bottom-2'}`}>
+          {/* Con la tarjeta flotando sube a bottom-[11rem] como la fila:
+              a bottom-2 taparía la tarjeta de estadísticas. */}
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-xs font-black">Fuentes de datos de los mapas</p>
+            <button type="button" onClick={() => setShowSources(false)} aria-label="Cerrar fuentes de datos"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-night/10 text-sm font-black">✕</button>
+          </div>
+          <ul className="mt-2 space-y-1.5 text-[11px] font-semibold leading-snug">
+            <li><a href="https://www.mapbox.com/" target="_blank" rel="noreferrer">Mapbox</a> — fondo deportivo (Streets v12)</li>
+            <li>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> — datos del mapa base</li>
+            <li><a href="https://www.esri.com/" target="_blank" rel="noreferrer">Esri</a> — satélite (World Imagery)</li>
+            <li><a href="https://www.maxar.com/" target="_blank" rel="noreferrer">Maxar</a> — imágenes de satélite</li>
+            <li><a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a> — respaldo del fondo deportivo</li>
+          </ul>
+        </div>
+      )}
     </div>
   )
 }
