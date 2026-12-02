@@ -230,14 +230,13 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
   // Total para la barrita grande del reproductor expandido.
   const bigSeekTotal = trackTime.duration || (currentLocal?.durationMs ? currentLocal.durationMs / 1000 : 0)
 
-  // ¿La canción actual suena por el reproductor NATIVO? (ref para
-  // los handlers del <audio>: en nativo el elemento no debe sonar
-  // nunca, ni siquiera al cargar el src por onCanPlay, o sonarían
-  // las dos fuentes juntas).
-  const nativeAudioRef = useRef(false)
-  useEffect(() => {
-    nativeAudioRef.current = useNativePlayer && !!currentLocal?.nativeUri
-  }, [useNativePlayer, currentLocal])
+  // ¿La canción actual suena por el reproductor NATIVO? Se calcula
+  // de forma síncrona en el render (antes era un ref que se fijaba en
+  // un efecto DESPUÉS del render y onCanPlay podía arrancar el
+  // <audio> además de ExoPlayer). En nativo el <audio> no debe sonar
+  // nunca, ni siquiera al cargar el src, o sonarían las dos fuentes
+  // juntas.
+  const isNativeAudio = useNativePlayer && !!currentLocal?.nativeUri
   // Título CORTO para la mini-barra: el nombre de la canción; el
   // título completo sigue en la hoja y en Media Session.
   const miniTitle = currentLocal ? cleanTrackName(currentLocal.name) : 'Música local'
@@ -778,12 +777,12 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
         className={expanded && currentLocal && (!useNativePlayer || !currentLocal.nativeUri) ? 'mt-3 w-full' : 'hidden'}
         controls
         preload="metadata"
-        src={currentLocal?.url}
+        src={isNativeAudio ? undefined : currentLocal?.url}
         onCanPlay={() => {
           // En nativo el <audio> NO suena (el motor es ExoPlayer):
           // sin este freno, al cargar el src el elemento arrancaría
           // solo y sonaría junto al nativo.
-          if (nativeAudioRef.current) return
+          if (isNativeAudio) return
           const audio = audioRef.current
           if (!audio || !audio.paused) return
           if (localPlayingRef.current) void audio.play().catch(() => undefined)
@@ -809,11 +808,20 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
           // foco): la intención sigue siendo sonar, así que se
           // reintenta. La pausa del usuario no llega aquí con la
           // intención en true: togglePlay ya la puso en false antes
-          // de pausar el elemento.
-          if (localPlayingRef.current && audioResumeTriesRef.current < 3) {
+          // de pausar el elemento. En modo nativo NO se reintenta:
+          // el <audio> no suena ahí y resucitarlo sonaría junto a
+          // ExoPlayer (o tras una pausa del usuario).
+          if (!isNativeAudio && localPlayingRef.current && audioResumeTriesRef.current < 3) {
             audioResumeTriesRef.current += 1
             window.setTimeout(() => { void audioRef.current?.play().catch(() => setLocalPlaying(false)) }, 400)
-          } else setLocalPlaying(false)
+          } else if (!isNativeAudio) {
+            // En modo nativo un `pause` del <audio> NO gobierna el
+            // estado: al pasar de una canción blob (sin nativeUri,
+            // por el <audio> web) a una nativa, el `pause` encolado
+            // del blob llegaba con isNativeAudio=true y apagaba la
+            // nativa sola. El estado nativo lo lleva ExoPlayer.
+            setLocalPlaying(false)
+          }
         }}
         onEnded={() => {
           if (localTracks.length > 1) playLocal((localIndex + 1) % localTracks.length)

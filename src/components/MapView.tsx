@@ -6,9 +6,15 @@
 //   bien, sin zonas en blanco. Los colores PULSO (mar turquesa) se
 //   aplican sobre el estilo al cargar (ver lib/mapStyle.ts).
 // - Respaldo en cadena: si el estilo deportivo falla de verdad (error
-//   de estilo o no carga en 20 s), primero pasa a OpenFreeMap Liberty
+//   de estilo o no carga en 45 s), primero pasa a OpenFreeMap Liberty
 //   y, si ese también falla, a satélite de Esri, un solo intento por
-//   paso y por montaje, y avisa con un texto corto a qué fondo cambió.
+//   paso y por montaje, y avisa con un texto corto. Los textos son
+//   cortos a propósito (≤45 caracteres): a 320 px caben en una línea
+//   a 11 px y no tapan la fila de atribución. Antes de caer a
+//   Liberty, Mapbox se reintenta una sola vez (la primera carga
+//   tarda). Tocar el aviso de respaldo reintenta Mapbox de forma
+//   visible (salvo en satélite, donde solo lo cierra: el reintento
+//   desde ahí es el chip «Deportivo»).
 //   Tres errores de tile con 401/403 acumulados (token revocado, cuota
 //   agotada) disparan el mismo respaldo; un tile suelto por red, no.
 //   La primera carga tarda unos segundos: eso no dispara el respaldo.
@@ -47,6 +53,7 @@ import {
   ROUTE_WIDTH,
   SPORT_FALLBACK,
   sportStyleIsMapbox,
+  sportStyleUrl,
   START_MARKER_COLOR,
   styleFor,
   STYLE_LOAD_TIMEOUT_MS,
@@ -243,7 +250,7 @@ export default function MapView({
   basemapRef.current = basemap
   // Carga del estilo y respaldo en cadena Mapbox → Liberty → satélite:
   // el overlay "Cargando mapa…" se quita cuando el estilo carga
-  // (style.load). Si el estilo deportivo no carga en 20 s, da un error
+  // (style.load). Si el estilo deportivo no carga en 45 s, da un error
   // de estilo/fuente o acumula 3 errores de tile con 401/403, se pasa
   // al siguiente fondo de la cadena (un solo intento por paso y por
   // montaje) y se avisa a qué fondo cambió. Los errores de un tile
@@ -266,6 +273,17 @@ export default function MapView({
   const sportVariantRef = useRef<'mapbox' | 'liberty'>(sportStyleIsMapbox() ? 'mapbox' : 'liberty')
   // Errores de tile con 401/403 acumulados en el fondo deportivo.
   const tileAuthErrorCountRef = useRef(0)
+  // Reintento del estilo Mapbox: la primera carga puede tardar y el
+  // timer expira sin que haya fallado de verdad; antes de caer al
+  // respaldo se reintenta UNA sola vez (ver armStyleTimeout). Se
+  // resetea al cargar el estilo y al elegir el fondo a mano.
+  const styleRetryRef = useRef(0)
+  // Reintento MANUAL en curso (tocar el aviso o el chip
+  // «Deportivo»): distingue el timeout del reintento manual del de
+  // la carga inicial en armStyleTimeout. El manual corre en segundo
+  // plano (sin overlay) y al expirar no cae al respaldo: se vuelve
+  // a Liberty y se muestra de nuevo el aviso.
+  const manualRetryRef = useRef(false)
   const styleTimerRef = useRef<number | null>(null)
   // Timer del aviso de respaldo: guardado en ref para limpiarlo antes
   // de rearmar (si fallbackToNext corre dos veces en <8 s, el primer
@@ -301,9 +319,14 @@ export default function MapView({
   function resetTileAuthErrors() {
     tileAuthErrorCountRef.current = 0
   }
-  function fallbackToNext() {
+  /** Motivo del respaldo al fondo siguiente (para el aviso corto):
+   *  'timeout' = el estilo no cargó a tiempo; 'auth' = Mapbox
+   *  devolvió 401/403 (token revocado o cuota agotada); 'error' =
+   *  error real del estilo o de sus fuentes. */
+  function fallbackToNext(reason: 'timeout' | 'auth' | 'error' = 'error') {
     if (fallbackStepRef.current >= 2) return
     clearStyleTimer()
+    manualRetryRef.current = false
     resetTileAuthErrors()
     setStyleLoadedBoth(false)
     const map = mapRef.current
@@ -311,7 +334,15 @@ export default function MapView({
       fallbackStepRef.current = 1
       sportVariantRef.current = 'liberty'
       setSportIsMapbox(false)
-      showFallbackNotice('Mapbox no cargó; usando OpenFreeMap.')
+      // El aviso es un botón: tocarlo reintenta Mapbox (ver
+      // onFallbackNoticeTap); por eso lleva «Toca para reintentar».
+      showFallbackNotice(
+        reason === 'timeout'
+          ? 'Mapbox tardó demasiado. Toca para reintentar.'
+          : reason === 'auth'
+            ? 'Mapbox rechazó la conexión. Toca para reintentar.'
+            : 'Mapbox no cargó. Toca para reintentar.',
+      )
       if (map) {
         try { map.setStyle(LIBERTY_STYLE_URL) } catch { /* noop */ }
       }
@@ -334,14 +365,105 @@ export default function MapView({
   function armStyleTimeout() {
     clearStyleTimer()
     styleTimerRef.current = window.setTimeout(() => {
-      if (basemapRef.current === 'sport' && !styleLoadedRef.current) {
-        if (fallbackStepRef.current < 2) fallbackToNext()
+      if (basemapRef.current !== 'sport') return
+      // Reintento MANUAL en segundo plano: el mapa usable (Liberty)
+      // sigue visible y sin overlay. Si Mapbox no cargó a tiempo,
+      // NO se llama a fallbackToNext (ya estamos en Liberty): se
+      // vuelve al estilo Liberty y solo se muestra de nuevo el aviso
+      // de «tardó demasiado». La vuelta es necesaria: MapLibre
+      // descarta el estilo anterior al llamar a setStyle, así que
+      // sin ella el lienzo quedaría en blanco hasta que Mapbox
+      // cargara; el setStyle a Liberty cancela además la carga
+      // pendiente de Mapbox. El paso queda en 1 para que tocar el
+      // aviso o el chip «Deportivo» vuelva a reintentar.
+      if (manualRetryRef.current) {
+        manualRetryRef.current = false
+        // La variante que se intentó: sin token el deportivo es
+        // Liberty y el aviso no debe decir «Mapbox».
+        const triedMapbox = sportVariantRef.current === 'mapbox'
+        fallbackStepRef.current = 1
+        sportVariantRef.current = 'liberty'
+        setSportIsMapbox(false)
+        const map = mapRef.current
+        if (map) {
+          try { map.setStyle(LIBERTY_STYLE_URL) } catch { /* noop */ }
+        }
+        showFallbackNotice(
+          triedMapbox
+            ? 'Mapbox tardó demasiado. Toca para reintentar.'
+            : 'El mapa no cargó. Toca para reintentar.',
+        )
+        return
+      }
+      if (!styleLoadedRef.current) {
+        // Primer intento con Mapbox y aún sin cargar: la primera
+        // carga puede tardar más de lo esperado; se reintenta UNA
+        // sola vez antes de caer al respaldo. Solo si el reintento
+        // también expira (o el error es real) se cae con
+        // fallbackToNext.
+        if (fallbackStepRef.current === 0 && sportVariantRef.current === 'mapbox' && styleRetryRef.current === 0) {
+          styleRetryRef.current = 1
+          const map = mapRef.current
+          if (map) {
+            try { map.setStyle(sportStyleUrl()) } catch { /* noop */ }
+          }
+          armStyleTimeout()
+          return
+        }
+        if (fallbackStepRef.current < 2) fallbackToNext('timeout')
         // Si el usuario volvió a elegir el deportivo a mano tras un
         // fallo, no se vuelve a cambiar de fondo, pero tampoco se deja
         // el overlay tapando el mapa para siempre.
         else setStyleLoadedBoth(true)
       }
     }, STYLE_LOAD_TIMEOUT_MS)
+  }
+  // Reintento MANUAL de Mapbox (tocar el aviso o el chip
+  // «Deportivo»): corre en SEGUNDO PLANO. No se toca styleLoaded:
+  // el fondo de respaldo (Liberty) sigue visible y el overlay
+  // «Cargando mapa…» no tapa chips ni controles (antes un toque
+  // accidental dejaba el mapa inutilizable hasta 45 s). Si el
+  // reintento carga, `style.load` lo deja todo como está; si
+  // expira, el timer vuelve a Liberty y muestra de nuevo el aviso
+  // de «tardó demasiado», sin llamar a fallbackToNext (ver
+  // armStyleTimeout). Resetea styleRetryRef a 0 para que el
+  // auto-reintento pueda correr una vez en la siguiente carga.
+  // El reintento AUTOMÁTICO (primera carga) sigue como está (con
+  // overlay, 45 s).
+  function retryMapbox() {
+    clearFallbackNotice()
+    clearStyleTimer()
+    resetTileAuthErrors()
+    styleRetryRef.current = 0
+    fallbackStepRef.current = 0
+    // La variante es según haya token o no: sin token el deportivo
+    // es Liberty (sportStyleUrl ya lo devuelve así) y el aviso no
+    // debe decir «Mapbox» ni mostrar su insignia.
+    sportVariantRef.current = sportStyleIsMapbox() ? 'mapbox' : 'liberty'
+    setSportIsMapbox(sportStyleIsMapbox())
+    manualRetryRef.current = true
+    const map = mapRef.current
+    if (map) {
+      try { map.setStyle(sportStyleUrl()) } catch { /* noop */ }
+    }
+    armStyleTimeout()
+  }
+  // Tocar el aviso: en deportivo con respaldo (paso 1, o tras
+  // expirar un reintento manual) reintenta Mapbox. En satélite
+  // (paso 2) el aviso no promete reintento y tocarlo SOLO lo
+  // cierra; el reintento desde satélite es el chip «Deportivo»
+  // (ver switchBasemap). Antes la guarda era solo por fondo; ahora
+  // el paso 2 cierra aunque el fondo no se haya actualizado.
+  function onFallbackNoticeTap() {
+    if (fallbackStepRef.current >= 2 || basemapRef.current !== 'sport') {
+      clearFallbackNotice()
+      return
+    }
+    if (fallbackStepRef.current > 0) {
+      retryMapbox()
+      return
+    }
+    clearFallbackNotice()
   }
   // Puntos actuales para re-dibujar la ruta cuando cambia el estilo
   // (setStyle borra las capas propias: hay que volver a ponerlas).
@@ -412,7 +534,9 @@ export default function MapView({
     // errores de tile con 401/403 se resetea: el estilo cargó bien.
     map.on('style.load', () => {
       clearStyleTimer()
+      manualRetryRef.current = false
       resetTileAuthErrors()
+      styleRetryRef.current = 0
       setStyleLoadedBoth(true)
       if (basemapRef.current === 'sport') applyPulsoPaint(map, sportVariantRef.current)
     })
@@ -429,13 +553,13 @@ export default function MapView({
       if (ev.tile) {
         if (ev.error?.status === 401 || ev.error?.status === 403) {
           tileAuthErrorCountRef.current += 1
-          if (tileAuthErrorCountRef.current >= TILE_AUTH_ERROR_LIMIT) fallbackToNext()
+          if (tileAuthErrorCountRef.current >= TILE_AUTH_ERROR_LIMIT) fallbackToNext('auth')
         }
         return
       }
       const msg = ev.error?.message || ''
       if (ev.error?.status !== undefined || /style|sprite|glyph/i.test(msg)) {
-        fallbackToNext()
+        fallbackToNext('error')
       }
     })
     if (basemapRef.current === 'sport') armStyleTimeout()
@@ -656,16 +780,24 @@ export default function MapView({
   // vuelve a intentarlo) y se arma el temporizador de respaldo por si
   // el estilo no carga; al salir de él se desarma.
   function switchBasemap(next: Basemap) {
-    if (next === basemap) return
+    // El reintento solo vivía los 8 s del aviso: tocar el chip
+    // «Deportivo» ya seleccionado también reintenta Mapbox cuando
+    // hubo respaldo (paso > 0). Sin respaldo no hace nada.
+    if (next === basemap) {
+      if (next === 'sport' && fallbackStepRef.current > 0) retryMapbox()
+      return
+    }
     setBasemap(next)
     try { localStorage.setItem(BASEMAP_KEY, next) } catch { /* sin localStorage */ }
     resetTileAuthErrors()
+    manualRetryRef.current = false
     setSportIsMapbox(next === 'sport' ? sportStyleIsMapbox() : false)
     const map = mapRef.current
     if (map) map.setStyle(styleFor(next))
     if (next === 'sport') {
       setStyleLoadedBoth(false)
       fallbackStepRef.current = 0
+      styleRetryRef.current = 0
       sportVariantRef.current = sportStyleIsMapbox() ? 'mapbox' : 'liberty'
       armStyleTimeout()
     } else {
@@ -713,16 +845,31 @@ export default function MapView({
             🗺️ Cargando mapa…
           </div>
         )}
-        {/* Aviso de respaldo: sin nowrap (a 320 px se cortaba) y con
-            ancho máximo; sube a bottom-12 cuando «Seguirme» está
-            visible (antes lo tapaba 8 s) y a bottom-[14rem] con la
-            tarjeta de estadísticas flotando (por encima de la fila
-            de atribución, que está a bottom-[11rem]). */}
+        {/* Aviso de respaldo: textos cortos de una línea a 320 px
+            (ver fallbackToNext) y con ancho máximo; sube a
+            bottom-[7rem] cuando «Seguirme» está visible y a
+            bottom-[4.5rem] en el caso normal (antes en bottom-2 y
+            bottom-12 el aviso de dos líneas tapaba la fila de
+            atribución), y a bottom-[14rem] con la tarjeta de
+            estadísticas flotando (por encima de la fila de
+            atribución, que está a bottom-[11rem]). Dos acciones
+            separadas: el cuerpo reintenta Mapbox y la ✕ aparte solo
+            cierra el aviso (antes la ✕ iba dentro del botón de
+            reintento y prometía cerrar lo que en realidad
+            reintentaba). */}
         {fallbackNotice && (
-          <button type="button" onClick={clearFallbackNotice}
-            className={`absolute left-1/2 z-30 max-w-[calc(100%-1rem)] -translate-x-1/2 rounded-full bg-night/90 px-3 py-1.5 text-center text-[11px] font-bold text-white shadow-lg ${statsCardFloating ? 'bottom-[14rem]' : showFollowBtn ? 'bottom-12' : 'bottom-2'}`}>
-            {fallbackNotice} ✕
-          </button>
+          <div
+            className={`absolute left-1/2 z-30 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1 rounded-full bg-night/90 py-1.5 pl-3 pr-1.5 shadow-lg ${statsCardFloating ? 'bottom-[14rem]' : showFollowBtn ? 'bottom-[7rem]' : 'bottom-[4.5rem]'}`}>
+            <button type="button" onClick={onFallbackNoticeTap}
+              className="min-w-0 text-center text-[11px] font-bold text-white">
+              {fallbackNotice}
+            </button>
+            <button type="button" aria-label="Cerrar aviso"
+              onClick={(e) => { e.stopPropagation(); clearFallbackNotice() }}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/15 text-xs font-black text-white">
+              ✕
+            </button>
+          </div>
         )}
         {/* Fondo del mapa: Deportivo (principal), Oscuro o Satélite.
             La ayuda va en pastilla flotante DEBAJO de los fondos:

@@ -117,8 +117,10 @@ export const SPORT_FALLBACK: Basemap = 'satellite'
 
 /** Tiempo de espera antes de considerar que el estilo deportivo no
  *  cargó (la primera carga tarda unos segundos; no confundir una
- *  manzana sin edificios dibujados con un error de tiles). */
-export const STYLE_LOAD_TIMEOUT_MS = 20000
+ *  manzana sin edificios dibujados con un error de tiles). 45 s: en
+ *  el teléfono la primera carga de Mapbox tardó más de 20 s y caía
+ *  al respaldo sin haber fallado de verdad. */
+export const STYLE_LOAD_TIMEOUT_MS = 45000
 
 // Colores PULSO para la cartografía y las rutas.
 export const ROUTE_CASING_COLOR = '#FFFFFF'

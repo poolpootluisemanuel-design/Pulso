@@ -89,23 +89,61 @@ public class PulsoAudioPlugin extends Plugin {
         serviceStarted = started;
     }
 
-    /** El servicio reenvía aquí las acciones de la notificación. */
+    /** El servicio reenvía aquí las acciones de la notificación.
+        Pausa/reproducción: actúan SIEMPRE sobre el reproductor por
+        los transport controls de la sesión, aunque la WebView esté
+        muerta (antes solo se reenviaba a la web con onMediaAction y
+        el reproductor nunca se enteraba). Los callbacks onPlay/onPause
+        de la sesión ya avisan a la web con "mediaControl" para que
+        sincronice su estado. next/previous: con instancia, la cola
+        la lleva la web y solo se le avisan; sin instancia, van por
+        los transport controls igual que play/pausa. Sin sesión, no
+        se hace nada. */
     public static void dispatchMediaAction(String action) {
-        if (instance != null) {
-            instance.onMediaAction(action);
+        if ("play".equals(action) || "pause".equals(action)) {
+            if (mediaSession != null && mediaSession.getController() != null) {
+                if ("play".equals(action)) mediaSession.getController().getTransportControls().play();
+                else mediaSession.getController().getTransportControls().pause();
+            }
             return;
         }
-        if (mediaSession != null && mediaSession.getController() != null) {
-            if ("play".equals(action)) mediaSession.getController().getTransportControls().play();
-            else if ("pause".equals(action)) mediaSession.getController().getTransportControls().pause();
-            else if ("next".equals(action)) mediaSession.getController().getTransportControls().skipToNext();
-            else if ("previous".equals(action)) mediaSession.getController().getTransportControls().skipToPrevious();
+        if ("next".equals(action) || "previous".equals(action)) {
+            if (instance != null) {
+                instance.onMediaAction(action);
+            } else if (mediaSession != null && mediaSession.getController() != null) {
+                // WebView muerta: la web no puede avanzar la cola,
+                // así que el salto va por los transport controls de
+                // la sesión (igual que play/pausa).
+                if ("next".equals(action)) mediaSession.getController().getTransportControls().skipToNext();
+                else mediaSession.getController().getTransportControls().skipToPrevious();
+            }
+            return;
         }
+        if (instance != null) instance.onMediaAction(action);
+    }
+
+    /** Al quitar la app de recientes: pausa el reproductor y marca el
+        servicio como parado (el servicio luego se para a sí mismo con
+        stopSelf). La bandera va ANTES de pausar: al pausar dispara
+        onIsPlayingChanged y con la bandera ya en false no se
+        re-arranca el servicio. */
+    public static void stopPlaybackOnTaskRemoved() {
+        serviceStarted = false;
+        if (player != null) player.pause();
     }
 
     @Override
     public void load() {
         instance = this;
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        // El puente se destruye (la Activity se recrea o se cierra):
+        // la instancia vieja no debe seguir recibiendo acciones de
+        // medios. Pausa/reproducción ya no dependen de ella (usan la
+        // sesión), así que limpiarla es seguro.
+        instance = null;
     }
 
     private void onMediaAction(String action) {
@@ -116,7 +154,10 @@ public class PulsoAudioPlugin extends Plugin {
 
     private void ensureSession() {
         if (mediaSession != null) return;
-        Context ctx = getContext();
+        // Contexto de la aplicación, no de la Activity: la sesión es
+        // estática y retener la Activity destruida al reabrir la app
+        // dejaba la app fuera ("me sacó de la aplicación").
+        Context ctx = getContext().getApplicationContext();
         mediaSession = new MediaSessionCompat(ctx, "PulsoAudio");
         mediaSession.setCallback(new MediaSessionCompat.Callback() {
             // Botones físicos / Bluetooth: mueven el reproductor
@@ -193,7 +234,10 @@ public class PulsoAudioPlugin extends Plugin {
 
     private void ensurePlayer() {
         if (player != null) return;
-        Context ctx = getContext();
+        // Contexto de la aplicación, no de la Activity: el reproductor
+        // es estático y retener la Activity destruida al reabrir la
+        // app dejaba la app fuera ("me sacó de la aplicación").
+        Context ctx = getContext().getApplicationContext();
         // ExoPlayer descarga por OkHttp en vez de su HttpDataSource
         // por defecto. DefaultDataSource delega http/https a OkHttp
         // y deja las URLs locales (content://, file://) con sus
@@ -231,6 +275,14 @@ public class PulsoAudioPlugin extends Plugin {
                 data.put("type", "error");
                 data.put("message", detailedErrorMessage(error));
                 notifyListeners("playerEvent", data);
+                if (instance == null) {
+                    // WebView muerta: nadie recibe el evento ni para
+                    // el servicio, y la notificación quedaría en
+                    // «Sonando» sin audio. Se para el reproductor y
+                    // el servicio directo (misma lógica que al
+                    // quitar la app de recientes).
+                    stopPlaybackOnTaskRemoved();
+                }
             }
             @Override
             public void onIsPlayingChanged(boolean isPlaying) {
@@ -238,7 +290,14 @@ public class PulsoAudioPlugin extends Plugin {
                 // del reproductor, no solo el estado de la web.
                 try {
                     updatePlaybackState(isPlaying);
-                    if (serviceStarted) {
+                    // Al pausar NO se re-arranca el servicio: pausar
+                    // dispara este callback y pausePlayer() está
+                    // parando el servicio justo ahora; re-arrancarlo
+                    // aquí dejaba la notificación viva con el audio
+                    // parado. Solo al sonar se actualiza la
+                    // notificación (el arranque lo hacen playUrl y
+                    // onPlay con startServiceFor).
+                    if (isPlaying && serviceStarted) {
                         Intent intent = new Intent(getContext(), AudioForegroundService.class);
                         intent.setAction(AudioForegroundService.ACTION_UPDATE);
                         intent.putExtra(AudioForegroundService.EXTRA_TITLE, currentTitle());

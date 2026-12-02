@@ -134,6 +134,17 @@ public class AudioForegroundService extends Service {
     }
 
     @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // Quitar PULSO de recientes cierra la app del todo: la música
+        // para (decisión de Luis). Con Home o con la pantalla apagada
+        // la tarea sigue viva y la música sigue sonando: este camino
+        // no se toca.
+        PulsoAudioPlugin.stopPlaybackOnTaskRemoved();
+        stopSelf();
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override
     public void onDestroy() {
         PulsoAudioPlugin.setServiceStarted(false);
         try { stopForeground(true); } catch (Exception ignored) { /* noop */ }
