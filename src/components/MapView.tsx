@@ -178,11 +178,15 @@ export default function MapView({
   // sin rumbo. Con followHeading, el mapa gira siguiéndolo.
   heading,
   followHeading,
+  // Ruta que se está dibujando (Explorar › Crear ruta) y el toque
+  // que añade puntos: solo activos cuando quien monta el mapa los pasa.
+  drawPoints,
+  onMapClick,
 }: {
   center?: MapPoint
   zoom?: number
   points?: MapPoint[]
-  /** Ruta recomendada como guía: línea punteada teal de referencia. */
+  /** Ruta recomendada como guía: línea punteada lila de referencia. */
   guidePoints?: MapPoint[]
   markers?: MapMarker[]
   height?: number
@@ -205,6 +209,11 @@ export default function MapView({
    *  sin rumbo. Con followHeading, el mapa gira siguiéndolo. */
   heading?: number | null
   followHeading?: boolean
+  /** Ruta que se está dibujando: línea rosa punteada con los puntos
+   *  tocados en el mapa (Explorar › Crear ruta). */
+  drawPoints?: MapPoint[]
+  /** Tocar el mapa en modo dibujo: añade un punto a la ruta. */
+  onMapClick?: (p: MapPoint) => void
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
@@ -499,6 +508,10 @@ export default function MapView({
   pointsRef.current = points
   const guideRef = useRef<MapPoint[] | undefined>(guidePoints)
   guideRef.current = guidePoints
+  const drawRef = useRef<MapPoint[] | undefined>(drawPoints)
+  drawRef.current = drawPoints
+  const onMapClickRef = useRef(onMapClick)
+  onMapClickRef.current = onMapClick
 
   useEffect(() => {
     const goOnline = () => setOnline(true)
@@ -616,6 +629,14 @@ export default function MapView({
     map.on('dragstart', () => setFollowingBoth(false))
     // Brújula: el bearing real del mapa (gesto, easeTo, seguir rumbo).
     map.on('rotate', () => setBearing(map.getBearing()))
+    // Modo dibujo (Explorar › Crear ruta): tocar el mapa añade un
+    // punto a la ruta. El callback vive en un ref para no recrear
+    // el mapa al cambiar; sin onMapClick no hace nada. MapLibre no
+    // dispara 'click' tras arrastrar, así que mover el mapa no
+    // añade puntos sin querer.
+    map.on('click', (e) => {
+      onMapClickRef.current?.({ lat: e.lngLat.lat, lng: e.lngLat.lng })
+    })
     // Capas propias (ruta rosa PULSO con borde blanco + guía lila):
     // setStyle las borra, así que se vuelven a poner en cada carga
     // de estilo.
@@ -629,6 +650,16 @@ export default function MapView({
         map.addSource('guide', { type: 'geojson', data: routeGeo([]) })
         map.addLayer({ id: 'guide', type: 'line', source: 'guide', paint: { 'line-color': GUIDE_COLOR, 'line-width': GUIDE_WIDTH, 'line-dasharray': [2, 2], 'line-opacity': 0.95 } })
       }
+      // Ruta dibujada: rosa PULSO punteada (distinta de la guía lila
+      // y de la ruta grabada sólida).
+      if (!map.getSource('draw')) {
+        map.addSource('draw', { type: 'geojson', data: routeGeo([]) })
+        map.addLayer({ id: 'draw-casing', type: 'line', source: 'draw', paint: { 'line-color': ROUTE_CASING_COLOR, 'line-width': ROUTE_CASING_WIDTH, 'line-opacity': 0.95 } })
+        map.addLayer({ id: 'draw', type: 'line', source: 'draw', paint: { 'line-color': ROUTE_COLOR, 'line-width': ROUTE_WIDTH, 'line-dasharray': [2, 2], 'line-opacity': 1 } })
+      }
+      const dw = drawRef.current
+      const dsrc = map.getSource('draw') as maplibregl.GeoJSONSource | undefined
+      if (dsrc) dsrc.setData(routeGeo(dw && dw.length >= 2 ? dw : []))
       const pts = pointsRef.current
       const src = map.getSource('route') as maplibregl.GeoJSONSource | undefined
       if (src) src.setData(routeGeo(pts && pts.length >= 2 ? pts : []))
@@ -712,6 +743,10 @@ export default function MapView({
       const guide = map.getSource('guide') as maplibregl.GeoJSONSource
       guide.setData(routeGeo(guidePoints && guidePoints.length >= 2 ? guidePoints : []))
     }
+    if (map.getSource('draw')) {
+      const draw = map.getSource('draw') as maplibregl.GeoJSONSource
+      draw.setData(routeGeo(drawPoints && drawPoints.length >= 2 ? drawPoints : []))
+    }
     if (followingRef.current && points && points.length > 0) {
       map.easeTo({ center: [points[points.length - 1].lng, points[points.length - 1].lat], duration: 400 })
     } else if ((!points || points.length === 0) && guidePoints && guidePoints.length >= 2) {
@@ -723,7 +758,7 @@ export default function MapView({
       map.fitBounds([[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]], { padding: 30, maxZoom: 15, duration: 400 })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [points, guidePoints, follow])
+  }, [points, guidePoints, drawPoints, follow])
 
   // "Volver a la ruta": centrar el mapa en el punto de la guía más
   // cercano a ti (el botón está en GpsTracker, que sube focusKey).
@@ -841,14 +876,13 @@ export default function MapView({
   // Botón «Seguirme» visible: la fila de atribución Mapbox sube para
   // no taparlo (ver JSX abajo).
   const showFollowBtn = follow && points && points.length > 0 && !following
-  // H7: en mapa no inmersivo bajo (por defecto 220 px) la columna de
-  // 5 botones de 44 px (5×44 = 220) recorta la brújula y la fila de
-  // atribución (bottom-8, ~36 px de alto) le pisa ~4 px. Con altura
-  // < 300 px los botones pasan a 28 px (5×28 = 140 + top-2 = 148):
-  // la brújula queda entera y la fila queda libre. El mapa inmersivo y
-  // el de 320 px conservan los 44 px táctiles.
+  // H7: en mapa no inmersivo bajo (por defecto 220 px) la columna
+  // completa no cabe: con altura < 300 px se esconden zoom y 2D/3D
+  // (el mapa se mueve con gestos) y quedan brújula (58 px), píldora,
+  // Ubicación y (i): ~180 px, sin recortar nada ni pisar la fila de
+  // atribución. El mapa inmersivo y el de 320 px conservan la columna
+  // completa.
   const compactControls = !immersive && height < 300
-  const ctrlBtnH = compactControls ? 'h-7' : 'h-11'
   // Píldora de rumbo (spec §3): bearing normalizado a 0–360 y cardinal
   // de 8 puntos. La aguja rota con -bearing: con bearing 90° el norte
   // apunta a la izquierda de la pantalla, así que el signo es negativo
@@ -928,56 +962,63 @@ export default function MapView({
             {is3d ? 'Vista 3D · gira con dos dedos' : 'Toca 3D para inclinar el mapa'}
           </p>
         </div>
-        {/* Controles flotantes en UN solo grupo, en el orden de la
-            maqueta (spec §3): brújula arriba, «◎ Ubicación» justo
-            debajo, zoom y 2D/3D. Antes eran 6 botones sueltos y
-            pegados; ahora van en una tarjeta con divisores, sin
-            superposiciones y con tamaño táctil (44 px de alto). La
-            brújula ocupa el lugar de «⟳ Girar» (eliminado): girar
-            sigue por gesto de dos dedos / rotación táctil de
-            MapLibre. La atribución de MapLibre queda abajo a la
-            derecha, dentro del contenedor del mapa: la hoja inferior
-            es hermana flex bajo el mapa, así que nunca la tapa en
-            ningún estado. */}
-        <div className="pulso-map-controls-top absolute right-2 top-2 z-10 flex flex-col divide-y divide-base-300 overflow-hidden rounded-2xl bg-base-100/95 shadow-lg">
+        {/* Controles a la derecha, en columna (decisión maqueta):
+            brújula de 58 px arriba, píldora de rumbo debajo
+            («N · 0°»), «◎ Ubicación» justo debajo y el botón (i) de
+            fuentes debajo de ese; zoom y 2D/3D cierran la columna.
+            Sin botón «Girar»: girar sigue por gesto de dos dedos.
+            La brújula ocupa el lugar de «⟳ Girar» (eliminado). */}
+        <div className="pulso-map-controls-top absolute right-2 top-2 z-10 flex w-[58px] flex-col items-center gap-1.5">
           <button type="button" onClick={resetNorth}
             title="Volver al norte (apaga el seguimiento de rumbo)"
             aria-label="Brújula: volver al norte"
-            className={`flex ${ctrlBtnH} w-28 items-center justify-center gap-1 text-xs font-black text-base-content`}>
+            className="flex h-[58px] w-[58px] items-center justify-center rounded-full bg-base-100/95 shadow-lg">
             <span aria-hidden="true" style={{ transform: `rotate(${-bearing}deg)` }} className="flex flex-col items-center leading-none transition-transform duration-300">
-              <span className="text-[10px] font-black leading-none text-red-600">N</span>
-              <span className="text-[10px] leading-none">▲</span>
+              <span className="text-xs font-black leading-none text-red-600">N</span>
+              <span className="text-sm leading-none">▲</span>
             </span>
-            Brújula
           </button>
-          {/* Píldora de rumbo, junto a la brújula en la misma tarjeta:
-              cardinal + grados del bearing actual (p. ej. «N · 0°»).
-              Solo lectura, mismo estilo que los demás controles. */}
+          {/* Píldora de rumbo, debajo de la brújula: cardinal +
+              grados del bearing actual (p. ej. «N · 0°»). Solo
+              lectura, mismo estilo que los demás controles. */}
           <p aria-label={`Rumbo ${bearingCardinal}, ${Math.round(normBearing)} grados`}
-            className={`flex ${ctrlBtnH} w-28 items-center justify-center text-xs font-black text-base-content`}>
+            className="flex w-[58px] items-center justify-center rounded-full bg-base-100/95 px-1 py-1.5 text-[11px] font-black text-base-content shadow-lg">
             {bearingCardinal} · {Math.round(normBearing)}°
           </p>
-          {points !== undefined && (
-            <button type="button" onClick={locateMe} disabled={(!points || points.length === 0) && !userPosition} aria-label="Centrar en mi ubicación"
-              className={`flex ${ctrlBtnH} w-28 items-center justify-center gap-1 text-xs font-black text-base-content disabled:opacity-40`}>◎ Ubicación</button>
-          )}
-          <button type="button" onClick={() => zoomBy(1)} aria-label="Acercar el mapa"
-            className={`flex ${ctrlBtnH} w-28 items-center justify-center text-lg font-black text-base-content`}>+</button>
-          <button type="button" onClick={() => zoomBy(-1)} aria-label="Alejar el mapa"
-            className={`flex ${ctrlBtnH} w-28 items-center justify-center text-lg font-black text-base-content`}>−</button>
-          <button type="button" onClick={toggle3d} aria-label="Cambiar vista 2D o 3D"
-            className={`flex ${ctrlBtnH} w-28 items-center justify-center text-xs font-black ${is3d ? 'bg-pulso text-night' : 'text-base-content'}`}>
-            {is3d ? '3D ✓' : '2D'}
+          <button type="button" onClick={locateMe} disabled={(!points || points.length === 0) && !userPosition} aria-label="Centrar en mi ubicación"
+            className="flex w-[58px] flex-col items-center justify-center rounded-full bg-base-100/95 py-1.5 text-[10px] font-black leading-tight text-base-content shadow-lg disabled:opacity-40">
+            <span aria-hidden="true" className="text-sm leading-none">◎</span>
+            Ubicación
           </button>
+          {/* ⓘ de fuentes, debajo de Ubicación (antes abajo a la
+              derecha, junto a la atribución): abre la hoja de
+              fuentes de datos de los mapas. */}
+          <button type="button" onClick={() => setShowSources((v) => !v)} aria-label="Fuentes de datos de los mapas" aria-expanded={showSources}
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-night/20 bg-[#FFF9F0] text-sm font-black text-night shadow-lg">
+            ⓘ
+          </button>
+          {!compactControls && (
+            <>
+              <button type="button" onClick={() => zoomBy(1)} aria-label="Acercar el mapa"
+                className="flex h-11 w-[58px] items-center justify-center rounded-full bg-base-100/95 text-lg font-black text-base-content shadow-lg">+</button>
+              <button type="button" onClick={() => zoomBy(-1)} aria-label="Alejar el mapa"
+                className="flex h-11 w-[58px] items-center justify-center rounded-full bg-base-100/95 text-lg font-black text-base-content shadow-lg">−</button>
+              <button type="button" onClick={toggle3d} aria-label="Cambiar vista 2D o 3D"
+                className={`flex h-11 w-[58px] items-center justify-center rounded-full text-xs font-black shadow-lg ${is3d ? 'bg-pulso text-night' : 'bg-base-100/95 text-base-content'}`}>
+                {is3d ? '3D ✓' : '2D'}
+              </button>
+            </>
+          )}
         </div>
-        {/* Atribución Mapbox + fuentes: el logo de Mapbox y el enlace
+        {/* Atribución Mapbox: el logo de Mapbox y el enlace
             «Improve this map» solo se muestran con el fondo deportivo
             Mapbox, junto a la atribución de MapLibre (abajo a la
             derecha, encima de ella, sin tapar controles ni la hoja).
-            El botón ⓘ abre la tarjetita de fuentes de datos. Con la
-            tarjeta de estadísticas flotando (grabando + hoja
-            contraída, ~95-110 px a bottom-12), la fila sube a
-            bottom-[11rem] para quedar visible sin taparla. */}
+            El botón ⓘ de fuentes vive ahora en la columna de la
+            derecha, debajo de Ubicación. Con la tarjeta de
+            estadísticas flotando (grabando + hoja contraída,
+            ~95-110 px a bottom-12), la fila sube a bottom-[11rem]
+            para quedar visible sin taparla. */}
         <div className={`absolute right-2 z-10 flex items-end gap-1.5 ${statsCardFloating ? 'bottom-[11rem]' : showFollowBtn ? 'bottom-[4.5rem]' : 'bottom-8'}`}>
           {basemap === 'sport' && sportIsMapbox && (
             <span className="pulso-mapbox-badge flex items-center gap-1.5 rounded-full px-2 py-2 text-[10px] font-bold shadow-lg">
@@ -1004,12 +1045,6 @@ export default function MapView({
               <a href="https://www.mapbox.com/feedback/" target="_blank" rel="noreferrer">Improve this map</a>
             </span>
           )}
-          {/* ⓘ de fuentes a 36 px (h-9 w-9) con fondo marfil y texto
-              night: se distingue de la ⓘ compacta oscura de MapLibre. */}
-          <button type="button" onClick={() => setShowSources((v) => !v)} aria-label="Fuentes de datos de los mapas" aria-expanded={showSources}
-            className="flex h-9 w-9 items-center justify-center rounded-full border border-night/20 bg-[#FFF9F0] text-sm font-black text-night shadow-lg">
-            ⓘ
-          </button>
         </div>
         {/* Seguimiento soltado al arrastrar: botón para volver a
             centrarte en tu posición en vivo. */}
@@ -1048,7 +1083,8 @@ export default function MapView({
             <li>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> — datos del mapa base</li>
             <li><a href="https://www.esri.com/" target="_blank" rel="noreferrer">Esri</a> — satélite (World Imagery)</li>
             <li><a href="https://www.maxar.com/" target="_blank" rel="noreferrer">Maxar</a> — imágenes de satélite</li>
-            <li><a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a> — respaldo del fondo deportivo</li>
+            <li><a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a> — Estilo Liberty, respaldo del fondo deportivo</li>
+            <li><a href="https://www.openstreetmap.org/note/new" target="_blank" rel="noreferrer">Mejorar este mapa</a> — reporta una calle o un lugar en OpenStreetMap</li>
           </ul>
         </div>
       )}

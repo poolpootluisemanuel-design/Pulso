@@ -5,12 +5,13 @@
 // entrenamientos de todos requieren la política "admins ven
 // entrenamientos" (schema.sql): si aún no se corrió el esquema
 // nuevo en Supabase, el panel avisa que solo ve los propios.
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { AuthUser, Business, Post, Profile, SessionItem, Workout } from '../lib/types'
 import { ZONES } from '../lib/types'
 import { deletePost, deleteSession, mode, setUserBlocked, updateProfileAsAdmin } from '../lib/store'
 import { formatDate } from '../lib/utils'
 import { postDisplayText } from '../lib/routeShare'
+import { getLiveUpdateInfo, getLastLiveUpdateCheck, listLiveUpdateBundles, LIVE_UPDATES_CHANNEL, LIVE_UPDATES_ENDPOINT, type LiveUpdateBundle, type LiveUpdateCheck, type LiveUpdateInfo } from '../lib/liveUpdates'
 import { Avatar, PulsoBtn, PulsoCard, Empty, Tag, inputCls, selectCls } from './ui'
 
 export default function AdminPanel({
@@ -40,6 +41,20 @@ export default function AdminPanel({
   const [editZone, setEditZone] = useState('')
   const [editBio, setEditBio] = useState('')
   const totalKm = allWorkouts.reduce((s, w) => s + (w.distance_km || 0), 0)
+  // Versión web activa (Live Updates, Fase 1): si corre la del APK
+  // o un paquete OTA, con su número. En web no hay plugin nativo.
+  const [liveInfo, setLiveInfo] = useState<LiveUpdateInfo | null>(null)
+  // Diagnóstico Live Updates (Fase 3): última verificación y paquetes
+  // guardados en el teléfono, para ver por qué un paquete no llega.
+  const [liveCheck, setLiveCheck] = useState<LiveUpdateCheck | null>(null)
+  const [liveBundles, setLiveBundles] = useState<LiveUpdateBundle[]>([])
+  useEffect(() => {
+    let alive = true
+    void getLiveUpdateInfo().then((info) => { if (alive) setLiveInfo(info) }).catch(() => undefined)
+    setLiveCheck(getLastLiveUpdateCheck())
+    void listLiveUpdateBundles().then((b) => { if (alive) setLiveBundles(b) }).catch(() => undefined)
+    return () => { alive = false }
+  }, [])
 
   async function removeSession(id: string) {
     setErr(''); setMsg('')
@@ -118,6 +133,33 @@ export default function AdminPanel({
           </PulsoCard>
         ))}
       </div>
+
+      <PulsoCard>
+        <h3 className="mb-2 text-lg font-bold">📦 Versión web (Live Updates)</h3>
+        {liveInfo ? (
+          <p className="text-sm text-base-content/70">
+            {liveInfo.source === 'ota'
+              ? `Paquete OTA · ${liveInfo.version}`
+              : liveInfo.source === 'builtin'
+                ? `APK (built-in) · ${liveInfo.version}`
+                : `Web (navegador) · ${liveInfo.version}`}
+            {liveInfo.source !== 'web' && ` · canal ${LIVE_UPDATES_CHANNEL}`}
+          </p>
+        ) : (
+          <p className="text-sm text-base-content/70">Consultando…</p>
+        )}
+        <p className="mt-1 text-xs text-base-content/70">{LIVE_UPDATES_ENDPOINT}</p>
+        <p className="mt-1 text-xs text-base-content/70">
+          {liveCheck
+            ? `Última verificación: ${liveCheck.status}${liveCheck.version ? ` · ${liveCheck.version}` : ''}${liveCheck.error ? ` · ${liveCheck.error}` : ''}`
+            : 'Última verificación: aún no se ha hecho en esta sesión.'}
+        </p>
+        <p className="mt-1 text-xs text-base-content/70">
+          {liveBundles.length > 0
+            ? `Paquetes en el teléfono: ${liveBundles.map((b) => `${b.version} · ${b.status}`).join(' | ')}`
+            : 'Paquetes en el teléfono: solo el del APK.'}
+        </p>
+      </PulsoCard>
 
       <PulsoCard>
         <h3 className="mb-2 text-lg font-bold">👥 Usuarios ({profiles.length})</h3>

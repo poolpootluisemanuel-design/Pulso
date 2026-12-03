@@ -8,7 +8,9 @@ import { isNative } from '../lib/native'
 import { getNativeCurrentPosition, startNativeWatch, stopNativeWatch } from '../lib/nativeGps'
 import { getTodaySteps, healthAvailable, openHealthConnectSettings, requestStepsAccess } from '../lib/healthConnect'
 import { getStepCount, requestStepPermission, startStepCounting, stepCounterSupported, stopStepCounting } from '../lib/stepCounter'
+import { useLiveHeartRate } from '../lib/heartRate'
 import LiveTrainingToggle from './LiveTrainingToggle'
+import BatterySaverBanner from './BatterySaverBanner'
 import MapBottomSheet from './MapBottomSheet'
 import type { SheetState } from './MapBottomSheet'
 import type { Profile } from '../lib/types'
@@ -74,7 +76,7 @@ function medianOf(nums: number[]): number {
  *  sobrevive al cambiar de pestaña (Train ya no se desmonta) y a recargar:
  *  al volver queda en pausa, lista para reanudar donde iba.
  *  Con `guide` (ruta recomendada elegida en Rutas), la ruta
- *  se dibuja como línea teal punteada de referencia mientras grabas. */
+ *  se dibuja como línea lila punteada de referencia mientras grabas. */
 export default function GpsTracker({ profile, onSave, onCancel, onShowManual, onProgress, guide, onClearGuide, children, sheetState, onSheetStateChange, headerActions }: { profile?: Profile; onSave: (r: GpsResult) => void | Promise<void>; onCancel: () => void; /** «Registrar manual» va a Perfil › Entrenamiento (Train lo cablea a goTab('perfil')); sin él, onCancel es el respaldo. */ onShowManual?: () => void; onProgress?: (p: GpsProgress) => void; guide?: RecommendedRoute | null; onClearGuide?: () => void
   /** Contenido extra al final de la hoja (Train lo usa solo para la
    *  tarjeta de publicar tras guardar GPS; el resto de secciones
@@ -208,6 +210,9 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
   // jitter parado). null = sin rumbo (parado, sin fix): la brújula
   // solo refleja el bearing del mapa, no inventa dirección.
   const [heading, setHeading] = useState<number | null>(null)
+  // Pulso en vivo del sensor BLE (4ª estadística): lo publica la
+  // pantalla Sensores al conectar la banda; sin sensor es null.
+  const { hr: liveHr } = useLiveHeartRate()
   // Posición actual aceptada (ya pasó el filtro anti-deriva): es la
   // que usa la navegación guiada, para no dar indicaciones con saltos.
   const [currentPos, setCurrentPos] = useState<Point | null>(saved?.points?.length ? saved.points[saved.points.length - 1] : null)
@@ -872,7 +877,7 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
   // vivo en rojo pulso, el mapa sigue tu posición. Sin internet no
   // cargan las calles, pero la ruta y la distancia con GPS sí se
   // siguen grabando. Marcadores: inicio teal, posición actual roja.
-  // Si vienes de una ruta recomendada, su trazado sale en teal
+  // Si vienes de una ruta recomendada, su trazado sale en lila
   // punteado como guía para seguirlo.
   const routeMarkers = points.length > 0 ? [
     { key: 'inicio', lat: points[0].lat, lng: points[0].lng, emoji: '🟢', color: '#14B8A6', popupHtml: '<b>Inicio</b>' },
@@ -929,11 +934,16 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
       : status === 'done'
         ? { cls: 'badge-success', label: '✓ Terminado' }
         : { cls: 'badge-success', label: 'GPS listo' }
-  const collapsedTitle = status === 'recording' || status === 'paused'
-    ? `⏱ ${mm}:${ss} · ${distanceKm.toFixed(2)} km · ${sport}`
-    : status === 'done'
-      ? 'Resumen listo · toca para guardar'
-      : 'Grabar con GPS'
+  // N6: el título colapsado ya NO lleva los números (tiempo ·
+  // distancia): viven en UN solo lugar, la tarjeta flotante de
+  // estadísticas. Aquí solo el estado y el deporte.
+  const collapsedTitle = status === 'recording'
+    ? `● Grabando · ${sport}`
+    : status === 'paused'
+      ? `⏸ Pausado · ${sport}`
+      : status === 'done'
+        ? 'Resumen listo · toca para guardar'
+        : 'Grabar con GPS'
 
   // T1b: tarjeta de estadísticas en vivo (números ENORMES, text-3xl/
   // 4xl/5xl, Sora, tabular-nums), solo grabando o en pausa. Es UNA
@@ -968,6 +978,14 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
         <div className="stat-title text-[11px] font-bold uppercase tracking-wider">{sport === 'Ciclismo' ? 'Velocidad' : 'Ritmo'}</div>
         <div className="stat-value font-sora text-3xl min-[400px]:text-4xl font-extrabold tabular-nums sm:text-5xl">{sport === 'Ciclismo' ? speedValue : paceValue}</div>
         <div className="stat-desc">{sport === 'Ciclismo' ? 'km/h' : 'min/km'}</div>
+      </div>
+      {/* 4ª estadística: pulso en vivo del sensor BLE (banda de pecho).
+          Sin sensor conectado muestra «—»: el reloj no da pulso en
+          vivo (sus datos llegan después por Health Connect). */}
+      <div className="stat px-2 py-3 place-items-center text-center">
+        <div className="stat-title text-[11px] font-bold uppercase tracking-wider">Pulso</div>
+        <div className="stat-value font-sora text-3xl min-[400px]:text-4xl font-extrabold tabular-nums sm:text-5xl">{liveHr !== null ? liveHr : '—'}</div>
+        <div className="stat-desc">{liveHr !== null ? 'lpm · en vivo' : 'sin sensor'}</div>
       </div>
     </div>
   )
@@ -1039,6 +1057,10 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
         )}
       >
       <div className="space-y-3 pb-1">
+        {/* Ahorro de energía: solo antes de grabar. Con el ahorro
+            activado Android puede parar el GPS con la pantalla
+            apagada; si está apagado no se muestra nada. */}
+        {status === 'idle' && <BatterySaverBanner />}
         {status === 'idle' && chosen && (
           <p className="text-sm text-base-content/60">Caminata, correr o ciclismo. Se guarda tu ruta, distancia y ritmo.</p>
         )}
@@ -1055,7 +1077,7 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
         )}
         {guide && (
           <p className="flex items-center justify-between gap-2 rounded-box bg-primary/10 p-2 text-sm font-semibold text-base-content">
-            <span>🗺️ Siguiendo ruta: {guide.name} — sigue la línea teal punteada.</span>
+            <span>🗺️ Siguiendo ruta: {guide.name} — sigue la línea lila punteada.</span>
             {onClearGuide && <button className="shrink-0 text-xs underline" onClick={onClearGuide}>Quitar guía</button>}
           </p>
         )}
@@ -1067,7 +1089,7 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
           <div className="space-y-3">
             {guide && (
               <div>
-                <p className="mt-1 text-center text-xs text-base-content/60">La línea teal es la ruta recomendada ({routeDistanceKm(guide).toFixed(1)} km aprox.). Tu recorrido se dibuja en rojo encima. Al iniciar te diré cuándo girar y cuánto falta.</p>
+                <p className="mt-1 text-center text-xs text-base-content/60">La línea lila es la ruta recomendada ({routeDistanceKm(guide).toFixed(1)} km aprox.). Tu recorrido se dibuja en rojo encima. Al iniciar te diré cuándo girar y cuánto falta.</p>
                 <label className="mt-2 flex items-center justify-center gap-2 text-sm font-semibold text-base-content">
                   <input type="checkbox" className="checkbox checkbox-primary checkbox-sm" checked={voiceOn} onChange={(e) => {
                     const v = e.target.checked
@@ -1149,7 +1171,7 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
               )}
               {nav.offRoute && (
                 <div className="space-y-2 rounded-xl bg-amber-400/20 p-2">
-                  <p className="text-sm font-bold text-amber-200">Estás a {Math.round(nav.distToRouteM)} m de la ruta. Sigue la línea teal en el mapa.</p>
+                  <p className="text-sm font-bold text-amber-200">Estás a {Math.round(nav.distToRouteM)} m de la ruta. Sigue la línea lila en el mapa.</p>
                   <button type="button" className="btn btn-primary w-full" onClick={() => setFocusKey((k) => k + 1)}>📍 Volver a la ruta</button>
                 </div>
               )}
@@ -1264,9 +1286,9 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
             <div className="space-y-2 text-sm text-base-content/70">
               <p>📍 Compartir ubicación en tiempo real: interruptor «Que se me vea entrenando ahora», arriba en esta hoja.</p>
               {guide ? (
-                <p>🗺️ Añadir ruta: estás siguiendo «{guide.name}» (línea teal en el mapa). La navegación y las indicaciones por voz están arriba.</p>
+                <p>🗺️ Añadir ruta: estás siguiendo «{guide.name}» (línea lila en el mapa). La navegación y las indicaciones por voz están arriba.</p>
               ) : (
-                <p>🗺️ Añadir ruta: elige una en Explorar → Rutas → «Recorrer esta ruta» y se dibuja como guía teal mientras grabas.</p>
+                <p>🗺️ Añadir ruta: elige una en Explorar → Rutas → «Recorrer esta ruta» y se dibuja como guía lila mientras grabas.</p>
               )}
               <p>🔊 Navegación: con una ruta como guía, arriba ves el próximo giro, lo que falta y el botón «Volver a la ruta».</p>
             </div>

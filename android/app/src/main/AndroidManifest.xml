@@ -73,6 +73,12 @@
          Se pide en el flujo de permisos (plugin PulsoPermissions);
          en Android 12 o menos no hace falta pedirlo. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Sensores BLE (banda de pulso, servicio 0x180D): escaneo y conexión
+         Bluetooth (Android 12+). El plugin BLE también las declara;
+         aquí van explícitas en el manifiesto de la app. El diálogo
+         del sistema lo dispara el propio plugin al escanear. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- Música en segundo plano: el servicio en primer plano de audio
          (plugin PulsoAudio). Son permisos normales, sin diálogo en
          tiempo de ejecución. El permiso de ubicación en segundo plano

@@ -29,6 +29,7 @@ import UpdatePrompt from './components/UpdatePrompt'
 import GuestGate from './components/GuestGate'
 import { enterGuestMode, exitGuestMode, isGuestMode, GUEST_PROFILE } from './lib/guest'
 import { checkAppUpdate, type RemoteVersion } from './lib/appUpdate'
+import { checkForLiveUpdate, notifyLiveUpdateReady } from './lib/liveUpdates'
 import { getCurrentUser, getProfile, isAdminUser, isNetworkError, listAllWorkouts, listBusinesses, listChallenges, listPosts, listProfiles, listSessions, listWorkouts, mode, pendingSyncCount, saveProfile, syncOutbox } from './lib/store'
 import type { AuthUser, Business, Challenge, Post, Profile, SessionItem, Workout } from './lib/types'
 import type { RecommendedRoute } from './lib/routes'
@@ -122,7 +123,7 @@ export default function App() {
   // tener que borrar el caché para ver cada ajuste.
   const [updateAvailable, setUpdateAvailable] = useState(false)
   // Ruta recomendada elegida en Rutas → "Recorrer esta ruta":
-  // Entrenar abre el GPS con esa ruta como guía teal.
+  // Entrenar abre el GPS con esa ruta como guía lila.
   const [guideRoute, setGuideRoute] = useState<RecommendedRoute | null>(null)
   // Botón flotante "+ Crear" de Sesiones: cada toque suma 1 y
   // SessionsTab abre el formulario.
@@ -431,6 +432,28 @@ export default function App() {
 
   useEffect(() => { loadAll() }, [loadAll])
 
+  // Live Updates (Capgo, Fase 1): confirmar al plugin que este
+  // paquete cargó bien (notifyAppReady) APENAS React monta, ANTES
+  // de cargar datos. Antes se confirmaba solo cuando loading pasaba
+  // a false, y con conexión inestable la carga de datos podía tardar
+  // más de 30 s: el plugin tomaba el paquete por roto y el botón
+  // «Volver a la versión anterior» se saboteaba solo (restauraba la
+  // buena y luego la devolvía a la rota por no confirmar a tiempo).
+  // appReady significa «el paquete montó», no «los datos llegaron».
+  useEffect(() => { notifyLiveUpdateReady() }, [])
+
+  // Live Updates (Capgo, Fase 1): verificar si hay paquete web nuevo
+  // DESPUÉS de que la pantalla principal ya cargó. La descarga es en
+  // segundo plano y se activa al siguiente inicio (next): nunca se
+  // recarga a mitad de sesión ni de grabación GPS. Sin servidor o
+  // sin internet no pasa nada: la app sigue normal.
+  const liveUpdateCheckedRef = useRef(false)
+  useEffect(() => {
+    if (loading || liveUpdateCheckedRef.current) return
+    liveUpdateCheckedRef.current = true
+    void checkForLiveUpdate()
+  }, [loading])
+
   // Zona por GPS (Isla Mujeres, no "Cancún centro" fijo): la zona
   // por defecto al crear cuenta era siempre "Cancún centro". Si el
   // perfil todavía trae esa zona por defecto y el permiso de ubicación
@@ -646,7 +669,7 @@ export default function App() {
                 { id: 'coaches', label: 'Coaches' },
               ]}
             />
-            {explorarView === 'rutas' && <RoutesTab profile={profile} onRunRoute={(r) => { setGuideRoute(r); goTab('entrenar') }} onMapImmersiveChange={setMapImmersive} backButtonRef={routesBackRef} gpsActive={activity.gps?.active === true} />}
+            {explorarView === 'rutas' && <RoutesTab profile={profile} posts={posts} onRefresh={loadAll} onRunRoute={(r) => { setGuideRoute(r); goTab('entrenar') }} onMapImmersiveChange={setMapImmersive} backButtonRef={routesBackRef} gpsActive={activity.gps?.active === true} />}
             {explorarView === 'negocios' && <Businesses businesses={businesses} />}
             {explorarView === 'coaches' && <CoachPanel profile={profile} onCreateSession={() => { setCreateSignal((n) => n + 1); goTab('comunidad') }} />}
           </div>

@@ -4,6 +4,7 @@ import { createPost, logWorkout } from '../lib/store'
 import { buildRoutePostText } from '../lib/routeShare'
 import { todayISO } from '../lib/utils'
 import GpsTracker from './GpsTracker'
+import SensorsScreen from './SensorsScreen'
 import type { GpsProgress } from './GpsTracker'
 import type { RecommendedRoute } from '../lib/routes'
 import type { MusicStatus } from './MusicPlayer'
@@ -33,7 +34,7 @@ export interface TrainBackHandle {
  *  Perfil › «Mis números», no se duplican aquí. El mini
  *  reproductor NO se copia aquí: sigue en el dock de App.tsx,
  *  como siempre. */
-export default function Train({ profile, onRefresh, onActivity, guideRoute, onGuideDone, backButtonRef, onSavedGoHome, onGoProfile }: { profile: Profile; workouts: Workout[]; posts: Post[]; onRefresh: () => void; onActivity?: (a: TrainActivity) => void; guideRoute?: RecommendedRoute | null; onGuideDone?: () => void; backButtonRef?: MutableRefObject<TrainBackHandle | null>; /** A4: al confirmar/cerrar la tarjeta de publicar tras guardar, ir a Inicio (App lo cablea a goTab('inicio')). */ onSavedGoHome?: () => void; /** «Registrar manual» va a Perfil › Entrenamiento (App lo cablea a goTab('perfil')). */ onGoProfile?: () => void }) {
+export default function Train({ profile, workouts, onRefresh, onActivity, guideRoute, onGuideDone, backButtonRef, onSavedGoHome, onGoProfile }: { profile: Profile; workouts: Workout[]; posts: Post[]; onRefresh: () => void; onActivity?: (a: TrainActivity) => void; guideRoute?: RecommendedRoute | null; onGuideDone?: () => void; backButtonRef?: MutableRefObject<TrainBackHandle | null>; /** A4: al confirmar/cerrar la tarjeta de publicar tras guardar, ir a Inicio (App lo cablea a goTab('inicio')). */ onSavedGoHome?: () => void; /** «Registrar manual» va a Perfil › Entrenamiento (App lo cablea a goTab('perfil')). */ onGoProfile?: () => void }) {
   // Tema claro / oscuro SOLO en Entrenar (decisión aprobada): se
   // guarda en localStorage y se aplica con data-theme en la raíz de
   // esta pantalla; los temas "pulso" / "pulso-dark" viven en
@@ -67,6 +68,9 @@ export default function Train({ profile, onRefresh, onActivity, guideRoute, onGu
     onActivity?.({ gps, music: null })
   }, [gps, onActivity])
   const [err, setErr] = useState('')
+  // Pantalla Sensores (BLE + relojes), a pantalla completa: se abre
+  // desde el encabezado de la hoja, junto al tema.
+  const [showSensors, setShowSensors] = useState(false)
   // Tarjeta de publicar (el entrenamiento recién guardado con GPS).
   const [toPublish, setToPublish] = useState<Workout | null>(null)
   // Botón atrás (T3.1): avisar a App si la tarjeta de publicar está
@@ -104,6 +108,20 @@ export default function Train({ profile, onRefresh, onActivity, guideRoute, onGu
     </label>
   )
 
+  // Junto a él va el botón «Sensores» (BLE + relojes, pantalla
+  // completa): el pulso en vivo de la banda se ve como 4ª
+  // estadística mientras grabas.
+  const headerActions = (
+    <span className="flex shrink-0 items-center gap-1.5">
+      <button type="button" onClick={() => setShowSensors(true)}
+        className="flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-base-200 px-2 py-1 text-[11px] font-bold text-base-content select-none"
+        aria-label="Abrir sensores Bluetooth">
+        ⌁ Sensores
+      </button>
+      {themeToggle}
+    </span>
+  )
+
   return (
     <div data-theme={dark ? 'pulso-dark' : 'pulso'}>
       <GpsTracker
@@ -118,7 +136,7 @@ export default function Train({ profile, onRefresh, onActivity, guideRoute, onGu
         onClearGuide={() => onGuideDone?.()}
         sheetState={sheet}
         onSheetStateChange={setSheet}
-        headerActions={themeToggle}
+        headerActions={headerActions}
         onSave={async (r) => {
           const saved = await logWorkout({ profile_id: profile.id, sport: r.sport, date: todayISO(), duration_min: r.durationMin, distance_km: r.distanceKm, steps: r.steps, notes: `Ruta GPS · ${r.route.length} puntos`, route: r.route })
           setToPublish(saved)
@@ -154,6 +172,9 @@ export default function Train({ profile, onRefresh, onActivity, guideRoute, onGu
           />
         )}
       </GpsTracker>
+      {showSensors && (
+        <SensorsScreen profile={profile} workouts={workouts} onRefresh={onRefresh} onClose={() => setShowSensors(false)} />
+      )}
     </div>
   )
 }

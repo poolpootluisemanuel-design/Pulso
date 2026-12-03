@@ -1,4 +1,4 @@
-import { useEffect, useState, type MutableRefObject } from 'react'
+import { useEffect, useRef, useState, type MutableRefObject } from 'react'
 import type { AuthUser, Post, Profile, Workout } from '../lib/types'
 import { DAYS, LEVELS, SPORTS, ZONES } from '../lib/types'
 import { changePassword, clearFailedOp, deletePost, listFailedOps, saveProfile, signOut, type FailedOp } from '../lib/store'
@@ -71,17 +71,25 @@ export default function ProfileTab({ user, profile, posts, workouts, onRefresh, 
   // Vista previa "Ver como me ven": el mismo perfil público que ven
   // los demás en Comunidad, sin correo ni botones de editar.
   const [showPreview, setShowPreview] = useState(false)
-  // Botón atrás (N8, Fase 5): avisar a App si la vista previa está
-  // abierta y exponer cómo cerrarla sin desmontar Perfil (mismo
-  // patrón que Search y que el feed de Inicio).
+  // Subpanel de Entrenamiento abierto (B1): lo abre TrainingSections
+  // y ProfileTab lo cierra con el botón atrás.
+  const [trainingPanelOpen, setTrainingPanelOpen] = useState(false)
+  const trainingPanelRef = useRef<{ close: () => void } | null>(null)
+  // Botón atrás (N8, Fase 5): avisar a App si la vista previa o un
+  // subpanel de Entrenamiento está abierto y exponer cómo cerrarlo
+  // sin desmontar Perfil (mismo patrón que Search y que el feed de
+  // Inicio). El subpanel se cierra antes que la vista previa.
   useEffect(() => {
     if (!backButtonRef) return
     backButtonRef.current = {
-      hasSubview: showPreview,
-      closeSubview: () => setShowPreview(false),
+      hasSubview: showPreview || trainingPanelOpen,
+      closeSubview: () => {
+        if (trainingPanelOpen) trainingPanelRef.current?.close()
+        else setShowPreview(false)
+      },
     }
     return () => { backButtonRef.current = null }
-  }, [showPreview, backButtonRef])
+  }, [showPreview, trainingPanelOpen, backButtonRef])
   // Borrar una publicación propia: dos toques para confirmar.
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null)
   const myPosts = posts.filter((p) => p.profile_id === profile.id)
@@ -170,14 +178,19 @@ export default function ProfileTab({ user, profile, posts, workouts, onRefresh, 
         />
       </PulsoCard>
 
-      {/* (2b) Entrenamiento: Entrenador IA, registro manual, historial
-          e importar — mudados de Entrenar (decisión dashboard #2,
-          spec docs/spec-entrenar-limpio-brujula.md). Va justo después
-          de «Mis números», como en la maqueta. */}
-      <PulsoCard>
-        <SectionTitle className="mb-2">Entrenamiento</SectionTitle>
-        <TrainingSections profile={profile} workouts={workouts} posts={posts} onRefresh={onRefresh} onSavedGoHome={onSavedGoHome} />
-      </PulsoCard>
+      {/* (2b) Entrenamiento (B1): grupo de la maqueta — etiqueta
+          ENTRENAMIENTO + «Nuevo lugar» y 3 filas que abren
+          subpaneles a pantalla completa. TrainingSections renderiza
+          su propio grupo; aquí ya no se vuelca nada en línea. */}
+      <TrainingSections
+        profile={profile}
+        workouts={workouts}
+        posts={posts}
+        onRefresh={onRefresh}
+        onSavedGoHome={onSavedGoHome}
+        subpanelRef={trainingPanelRef}
+        onSubpanelChange={setTrainingPanelOpen}
+      />
 
       {/* (3) Mis publicaciones (misma lista compacta, piel nueva;
           se conserva el borrar en dos toques) */}

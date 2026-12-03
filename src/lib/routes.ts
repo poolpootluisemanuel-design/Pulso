@@ -23,6 +23,36 @@ export interface RecommendedRoute {
   surface: string
   elevationGainM: number
   blurb: string
+  /** Origen de la ruta: el catálogo inicial (popular), una ruta
+   *  compartida por alguien de la comunidad, o una ruta propia
+   *  dibujada por el usuario (Mis rutas). */
+  source?: 'popular' | 'comunidad' | 'mia'
+  /** Quién la compartió (solo rutas de la comunidad). */
+  authorName?: string
+  /** Sin dato real de elevación (rutas dibujadas o de la comunidad):
+   *  el desnivel se muestra como «—», nunca inventado. */
+  elevationUnknown?: boolean
+}
+
+// Ritmo estimado (min/km) por deporte, para el tiempo estimado de
+// una ruta dibujada (decisión de la maqueta: nada de aproximaciones
+// inventadas; el tiempo sale de la distancia real por haversine y
+// de este ritmo). Solo deportes con ritmo terrestre sensato; los
+// demás no tienen estimación y muestran «—». Valores intermedios
+// del coach (src/lib/coach.ts PACE_MIN_KM).
+const ESTIMATED_PACE_MIN_KM: Record<string, number> = {
+  Caminata: 11,
+  Running: 6.5,
+  Correr: 6.5,
+  Ciclismo: 2.8,
+}
+
+/** Minutos estimados para recorrer `distanceKm` a `sport`, o null
+ *  si ese deporte no tiene ritmo estimado. */
+export function estimatedMinutesFor(distanceKm: number, sport: string): number | null {
+  const pace = ESTIMATED_PACE_MIN_KM[sport]
+  if (!pace) return null
+  return Math.round(distanceKm * pace)
 }
 
 // Centro por defecto: Cancún centro.
@@ -67,10 +97,15 @@ export function routesSortedByDistance(from: RoutePoint): RecommendedRoute[] {
   return [...RECOMMENDED_ROUTES].sort((a, b) => distanceToRouteStartKm(from, a) - distanceToRouteStartKm(from, b))
 }
 
-export function routeDistanceKm(route: RecommendedRoute): number {
+/** Distancia real (haversine) de una lista de puntos, en km. */
+export function pointsDistanceKm(points: RoutePoint[]): number {
   let total = 0
-  for (let i = 1; i < route.points.length; i++) total += haversineKm(route.points[i - 1], route.points[i])
+  for (let i = 1; i < points.length; i++) total += haversineKm(points[i - 1], points[i])
   return total
+}
+
+export function routeDistanceKm(route: RecommendedRoute): number {
+  return pointsDistanceKm(route.points)
 }
 
 export const RECOMMENDED_ROUTES: RecommendedRoute[] = [

@@ -1,12 +1,12 @@
 // Rutas recomendadas para correr (estilo Strava): tarjetas con la
 // ficha de cada ruta y el trazado sobre el mapa oscuro. La distancia
 // se calcula de la polilínea y se muestra como aproximada ("~3.3 km").
-// Orden: si se conoce la ubicación del usuario, por defecto van
-// primero las rutas con el INICIO más cercano ("Más cercanas a ti"),
-// con "📍 A X.X km del inicio" en cada tarjeta; sin ubicación se
-// ordena por zona ("Cerca de ti"), como antes. Filtros: Cerca de mí /
-// Isla Mujeres / Cancún / Todas (con ubicación, cada filtro también
-// se ordena por distancia al inicio, sin dejar de ser por zona).
+// Orden por defecto: el orden original del catálogo (popularidad),
+// con las rutas de la zona del usuario primero si se conoce la zona.
+// Solo el sort «Distancia» ordena por distancia al inicio de la
+// ruta (y necesita la ubicación); los demás sorts ordenan por
+// longitud, desnivel o dificultad. Filtros: Cerca de mí /
+// Isla Mujeres / Cancún / Todas.
 import { useState } from 'react'
 import { RECOMMENDED_ROUTES, distanceToRouteStartKm, routesSortedByDistance, routesSortedByZone, routeDistanceKm } from '../lib/routes'
 import type { RecommendedRoute, RoutePoint } from '../lib/routes'
@@ -25,6 +25,21 @@ type Filter = 'cerca' | 'isla' | 'cancun' | 'todas'
 
 export type RouteLocState = 'idle' | 'loading' | 'denied' | 'unavailable'
 
+// Orden de Explorar (decisión maqueta): «Todas» mantiene el orden
+// original (popularidad); Longitud/Desnivel/Dificultad ordenan de
+// menor a mayor. El desnivel sin dato real (rutas dibujadas o de la
+// comunidad) va al final al ordenar por desnivel. «Distancia» ordena
+// del inicio más cercano al más lejano (Menor 1): necesita la
+// ubicación del usuario; sin ella el orden no cambia y se avisa.
+type Sort = 'todas' | 'longitud' | 'desnivel' | 'dificultad' | 'distancia'
+const SORT_LABEL: Record<Exclude<Sort, 'todas'>, string> = {
+  longitud: 'longitud',
+  desnivel: 'desnivel',
+  dificultad: 'dificultad',
+  distancia: 'distancia al inicio',
+}
+const DIFFICULTY_RANK: Record<string, number> = { 'Fácil': 0, 'Media': 1, 'Exigente': 2 }
+
 export default function RecommendedRoutes({
   selectedId,
   onSelect,
@@ -39,6 +54,18 @@ export default function RecommendedRoutes({
   // filtro y el botón de ubicación se conservan; la fila seleccionada
   // sigue mostrando "▶ Recorrer esta ruta con GPS".
   compact = false,
+  // Lista a mostrar: por defecto el catálogo inicial de ejemplo
+  // (RECOMMENDED_ROUTES). Las pestañas Comunidad y Mis rutas pasan
+  // su propia lista; los filtros de zona solo aplican al catálogo.
+  routes,
+  title,
+  subtitle,
+  showZoneFilters = true,
+  // Borrar (solo Mis rutas): la ruta propia se borra del teléfono.
+  onDelete,
+  // Guardar (N8, Populares/Comunidad): copia la ruta en Mis rutas.
+  onSave,
+  isSaved,
 }: {
   selectedId: string | null
   onSelect: (route: RecommendedRoute) => void
@@ -50,20 +77,81 @@ export default function RecommendedRoutes({
   onRequestLocation?: () => void
   locState?: RouteLocState
   compact?: boolean
+  routes?: RecommendedRoute[]
+  title?: string
+  subtitle?: string
+  showZoneFilters?: boolean
+  onDelete?: (route: RecommendedRoute) => void
+  onSave?: (route: RecommendedRoute) => void
+  /** ¿Esta ruta ya está guardada en Mis rutas? */
+  isSaved?: (route: RecommendedRoute) => boolean
 }) {
   const [filter, setFilter] = useState<Filter>('cerca')
-  const byZone = userZone ? routesSortedByZone(userZone) : RECOMMENDED_ROUTES
-  // Con ubicación, el orden por defecto es por distancia al inicio;
-  // sin ella, por zona como antes.
-  const sorted = userPosition ? routesSortedByDistance(userPosition) : byZone
-  const mine = userZone ? sorted.filter((r) => r.zone === userZone) : []
-  const sortByDistance = (list: RecommendedRoute[]) =>
-    userPosition ? [...list].sort((a, b) => distanceToRouteStartKm(userPosition, a) - distanceToRouteStartKm(userPosition, b)) : list
+  const [query, setQuery] = useState('')
+  const [sort, setSort] = useState<Sort>('todas')
+  // Aviso de ruta lejana: la primera vez que se toca «Recorrer» en
+  // una ruta que empieza a más de 5 km, se pide confirmación.
+  const [pendingRunId, setPendingRunId] = useState<string | null>(null)
+  const base = routes ?? RECOMMENDED_ROUTES
+  const byZone = userZone ? routesSortedByZone(userZone) : base
+  // routesSortedByZone trabaja sobre el catálogo (RECOMMENDED_ROUTES):
+  // con lista propia (Comunidad/Mis rutas) no se usa — esas pestañas
+  // van con showZoneFilters=false y `visible` sale de `base` tal cual.
+  const mine = userZone ? byZone.filter((r) => r.zone === userZone) : []
   let visible: RecommendedRoute[]
-  if (filter === 'cerca') visible = sorted
-  else if (filter === 'isla') visible = sortByDistance(RECOMMENDED_ROUTES.filter((r) => r.zone === 'Isla Mujeres'))
-  else if (filter === 'cancun') visible = sortByDistance(RECOMMENDED_ROUTES.filter((r) => r.zone === 'Cancún centro' || r.zone === 'Zona Hotelera'))
-  else visible = sortByDistance(RECOMMENDED_ROUTES)
+  if (!showZoneFilters) visible = [...base]
+  else if (filter === 'cerca') visible = userZone ? byZone : [...base]
+  else if (filter === 'isla') visible = base.filter((r) => r.zone === 'Isla Mujeres')
+  else if (filter === 'cancun') visible = base.filter((r) => r.zone === 'Cancún centro' || r.zone === 'Zona Hotelera')
+  else visible = [...base]
+  // Buscador: nombre, zona o autor.
+  const q = query.trim().toLowerCase()
+  if (q) {
+    visible = visible.filter((r) =>
+      r.name.toLowerCase().includes(q) || r.zone.toLowerCase().includes(q) || (r.authorName ?? '').toLowerCase().includes(q))
+  }
+  // Orden: «Todas» mantiene el orden original (popularidad); el
+  // resto ordena de menor a mayor. «Distancia» es la distancia al
+  // INICIO de la ruta (no su longitud): con ubicación usa
+  // routesSortedByDistance para el catálogo y distancia al inicio
+  // para las listas propias; sin ubicación no ordena y se avisa.
+  if (sort === 'longitud') visible = [...visible].sort((a, b) => routeDistanceKm(a) - routeDistanceKm(b))
+  else if (sort === 'desnivel') visible = [...visible].sort((a, b) =>
+    (a.elevationUnknown ? Number.POSITIVE_INFINITY : a.elevationGainM) - (b.elevationUnknown ? Number.POSITIVE_INFINITY : b.elevationGainM))
+  else if (sort === 'dificultad') visible = [...visible].sort((a, b) => (DIFFICULTY_RANK[a.difficulty] ?? 99) - (DIFFICULTY_RANK[b.difficulty] ?? 99))
+  else if (sort === 'distancia' && userPosition) {
+    if (!routes) {
+      const rank = new Map(routesSortedByDistance(userPosition).map((r, i) => [r.id, i]))
+      visible = [...visible].sort((a, b) => (rank.get(a.id) ?? 99) - (rank.get(b.id) ?? 99))
+    } else {
+      visible = [...visible].sort((a, b) => distanceToRouteStartKm(userPosition, a) - distanceToRouteStartKm(userPosition, b))
+    }
+  }
+
+  // ¿El orden activo es de verdad por distancia al inicio? Solo
+  // entonces los textos pueden decirlo (Menor 1: los dos textos
+  // viejos lo afirmaban con cualquier orden o filtro).
+  const orderedByDistance = !!userPosition && sort === 'distancia'
+  // Sufijo honesto del título según el orden activo.
+  // Con sort==='todas' orderedByDistance siempre es falso (exige
+  // sort==='distancia'), así que aquí no hay rama por distancia.
+  const orderSuffix = sort === 'todas'
+    ? showZoneFilters && mine.length > 0 && filter === 'cerca'
+      ? ` · Cerca de ti en ${userZone} (${mine.length})`
+      : ''
+    : ` · Ordenadas por ${SORT_LABEL[sort]}`
+
+  /** «Recorrer esta ruta»: si el inicio queda a más de 5 km, avisar
+   *  primero (inline, sin modal); el segundo toque confirma. */
+  function runRoute(r: RecommendedRoute): void {
+    const distKm = userPosition ? distanceToRouteStartKm(userPosition, r) : null
+    if (distKm !== null && distKm > 5 && pendingRunId !== r.id) {
+      setPendingRunId(r.id)
+      return
+    }
+    setPendingRunId(null)
+    onRun(r)
+  }
 
   const chips: { id: Filter; label: string }[] = [
     { id: 'cerca', label: userPosition ? '📍 Más cercanas a ti' : userZone ? `📍 Cerca de mí (${userZone})` : '📍 Cerca de mí' },
@@ -77,10 +165,34 @@ export default function RecommendedRoutes({
       {!compact && (
         <>
           <p className="text-sm font-bold text-base-content">
-            🏃 Rutas recomendadas para correr
-            {userPosition && filter === 'cerca' ? ' · Ordenadas por distancia al inicio' : mine.length > 0 && filter === 'cerca' ? ` · Cerca de ti en ${userZone} (${mine.length})` : ''}
+            {title ?? '🏃 Rutas recomendadas para correr'}
+            {orderSuffix}
           </p>
-          <p className="text-xs text-base-content/60">Toca una ruta para verla en el mapa. Las distancias son aproximadas, calculadas del trazado. El marcador 🧍 en el mapa eres tú.</p>
+          <p className="text-xs text-base-content/60">{subtitle ?? 'Toca una ruta para verla en el mapa. Las distancias son aproximadas, calculadas del trazado. El marcador 🧍 en el mapa eres tú.'}</p>
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="🔍 Buscar ruta, zona o persona…"
+            aria-label="Buscar ruta"
+            className="input input-bordered w-full rounded-full"
+          />
+          <div className="flex flex-wrap gap-1.5" aria-label="Ordenar rutas">
+            {([
+              ['todas', 'Todas'],
+              ['longitud', 'Longitud'],
+              ['desnivel', 'Desnivel'],
+              ['dificultad', 'Dificultad'],
+              ['distancia', 'Distancia'],
+            ] as const).map(([id, label]) => (
+              <ChipToggle key={id} size="sm" selected={sort === id} onClick={() => setSort(id)}>
+                {label}
+              </ChipToggle>
+            ))}
+          </div>
+          {sort === 'distancia' && !userPosition && (
+            <p className="text-xs font-semibold text-base-content/70">Ordenar por distancia necesita tu ubicación: toca «Mostrar las más cercanas a mí».</p>
+          )}
         </>
       )}
       {!userPosition && onRequestLocation && (
@@ -102,15 +214,21 @@ export default function RecommendedRoutes({
         </div>
       )}
       {userPosition && !compact && (
-        <p className="alert alert-info rounded-3xl px-3 py-2 text-xs font-semibold shadow-md">🧍 Estás aquí: las rutas están ordenadas del inicio más cercano al más lejano. Toca una para ver en el mapa qué tan lejos te queda el inicio.</p>
+        <p className="alert alert-info rounded-3xl px-3 py-2 text-xs font-semibold shadow-md">
+          {orderedByDistance
+            ? '🧍 Estás aquí: las rutas están ordenadas del inicio más cercano al más lejano. Toca una para ver en el mapa qué tan lejos te queda el inicio.'
+            : `🧍 Estás aquí: las rutas están ordenadas por ${SORT_LABEL[sort as Exclude<Sort, 'todas'>] ?? 'popularidad'}; la distancia al inicio de cada ruta se ve en su tarjeta.`}
+        </p>
       )}
-      <div className="flex flex-wrap gap-1.5">
-        {chips.map((c) => (
-          <ChipToggle key={c.id} size="sm" selected={filter === c.id} onClick={() => setFilter(c.id)}>
-            {c.label}
-          </ChipToggle>
-        ))}
-      </div>
+      {showZoneFilters && (
+        <div className="flex flex-wrap gap-1.5">
+          {chips.map((c) => (
+            <ChipToggle key={c.id} size="sm" selected={filter === c.id} onClick={() => setFilter(c.id)}>
+              {c.label}
+            </ChipToggle>
+          ))}
+        </div>
+      )}
       {visible.length === 0 && (
         <p className="rounded-xl bg-base-200 p-3 text-center text-sm text-base-content/70">No hay rutas en esta zona todavía.</p>
       )}
@@ -129,9 +247,30 @@ export default function RecommendedRoutes({
                 </div>
               </button>
               {selected && (
-                <PulsoBtn variant="coral" size="lg" className="mt-2 w-full" onClick={() => onRun(r)}>
-                  ▶ Recorrer esta ruta
-                </PulsoBtn>
+                <>
+                  <PulsoBtn variant="coral" size="lg" className="mt-2 w-full" onClick={() => runRoute(r)}>
+                    ▶ Recorrer esta ruta
+                  </PulsoBtn>
+                  {pendingRunId === r.id && userPosition && (
+                    <div role="alert" className="alert alert-warning mt-2 rounded-2xl px-3 py-2 text-xs shadow-md">
+                      <p>Esta ruta empieza a {distanceToRouteStartKm(userPosition, r).toFixed(1)} km de ti. ¿Usarla de todos modos?</p>
+                      <div className="mt-2 flex gap-2">
+                        <button type="button" className="btn btn-sm btn-primary flex-1" onClick={() => runRoute(r)}>Usar ruta</button>
+                        <button type="button" className="btn btn-sm flex-1" onClick={() => setPendingRunId(null)}>Cancelar</button>
+                      </div>
+                    </div>
+                  )}
+                  {onSave && (
+                    isSaved?.(r) ? (
+                      <p className="mt-2 text-center text-xs font-bold text-teal-dark">✓ Guardada en Mis rutas</p>
+                    ) : (
+                      <button type="button" className="mt-2 w-full py-1 text-sm font-bold text-base-content underline" onClick={() => onSave(r)}>💾 Guardar en Mis rutas</button>
+                    )
+                  )}
+                  {onDelete && (
+                    <button type="button" className="mt-2 w-full py-1 text-sm font-bold text-error underline" onClick={() => onDelete(r)}>Borrar mi ruta</button>
+                  )}
+                </>
               )}
             </div>
           )
@@ -143,20 +282,42 @@ export default function RecommendedRoutes({
                 <p className="text-base font-bold">{r.name}</p>
                 <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-bold ${DIFFICULTY_COLOR[r.difficulty]}`}>{r.difficulty}</span>
               </div>
+              {r.authorName && <p className="text-xs font-semibold text-base-content/60">Compartida por {r.authorName}</p>}
               <p className="mt-1 text-sm text-base-content/70">{r.blurb}</p>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 <Tag>📍 {r.zone}</Tag>
                 <Tag>~{routeDistanceKm(r).toFixed(1)} km</Tag>
                 <Tag>{r.surface}</Tag>
-                <Tag>Desnivel ~{r.elevationGainM} m</Tag>
+                {r.elevationUnknown ? <Tag>Desnivel —</Tag> : <Tag>Desnivel ~{r.elevationGainM} m</Tag>}
                 {distKm !== null && <Tag>🧍 A {distKm.toFixed(1)} km del inicio</Tag>}
                 {userZone && r.zone === userZone && !userPosition && <Tag>⭐ Cerca de ti</Tag>}
               </div>
             </button>
             {selected && (
-              <PulsoBtn variant="coral" size="lg" className="mt-3 w-full" onClick={() => onRun(r)}>
-                ▶ Recorrer esta ruta
-              </PulsoBtn>
+              <>
+                <PulsoBtn variant="coral" size="lg" className="mt-3 w-full" onClick={() => runRoute(r)}>
+                  ▶ Recorrer esta ruta
+                </PulsoBtn>
+                {pendingRunId === r.id && userPosition && (
+                  <div role="alert" className="alert alert-warning mt-2 rounded-2xl px-3 py-2 text-xs shadow-md">
+                    <p>Esta ruta empieza a {distanceToRouteStartKm(userPosition, r).toFixed(1)} km de ti. ¿Usarla de todos modos?</p>
+                    <div className="mt-2 flex gap-2">
+                      <button type="button" className="btn btn-sm btn-primary flex-1" onClick={() => runRoute(r)}>Usar ruta</button>
+                      <button type="button" className="btn btn-sm flex-1" onClick={() => setPendingRunId(null)}>Cancelar</button>
+                    </div>
+                  </div>
+                )}
+                {onSave && (
+                  isSaved?.(r) ? (
+                    <p className="mt-2 text-center text-xs font-bold text-teal-dark">✓ Guardada en Mis rutas</p>
+                  ) : (
+                    <button type="button" className="mt-2 w-full py-1 text-sm font-bold text-base-content underline" onClick={() => onSave(r)}>💾 Guardar en Mis rutas</button>
+                  )
+                )}
+                {onDelete && (
+                  <button type="button" className="mt-2 w-full py-1 text-sm font-bold text-error underline" onClick={() => onDelete(r)}>Borrar mi ruta</button>
+                )}
+              </>
             )}
           </PulsoCard>
         )

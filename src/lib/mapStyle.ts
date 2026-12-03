@@ -125,7 +125,7 @@ export const STYLE_LOAD_TIMEOUT_MS = 45000
 // Colores PULSO para la cartografía y las rutas.
 export const ROUTE_CASING_COLOR = '#FFFFFF'
 export const ROUTE_CASING_WIDTH = 9
-export const ROUTE_COLOR = '#D14D72' // rosa oscuro PULSO
+export const ROUTE_COLOR = '#E8437A' // rosa PULSO (contrato de la maqueta)
 export const ROUTE_WIDTH = 5
 export const GUIDE_COLOR = '#A87FD1' // lila PULSO
 export const GUIDE_WIDTH = 3

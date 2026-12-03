@@ -16,9 +16,111 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;700;800;900&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
     <title>PULSO — Entrena con pulso</title>
+    <style>
+      @keyframes pulso-spin { to { transform: rotate(360deg); } }
+    </style>
   </head>
   <body>
     <div id="root"></div>
+    <!-- Cargando de arranque: se ve desde el primer instante en que el
+      WebView pinta index.html, así que nunca hay pantalla blanca. Es
+      un loading de verdad (la app está cargando) y tiene límite: si la
+      app no monta en 10 s, esto se quita y sale la pantalla honesta
+      de abajo, que dice que la actualización falló y ofrece volver a
+      la versión anterior. Sin engaño: carga mientras carga, error
+      cuando está roto. -->
+    <div id="pulso-boot" style="position:fixed; inset:0; z-index:9998; background:#FFF9F0; display:flex; align-items:center; justify-content:center; font-family:system-ui, -apple-system, sans-serif;">
+      <div style="text-align:center;">
+        <div style="font-size:22px; font-weight:800; letter-spacing:3px; color:#26221f;">PULSO</div>
+        <div style="width:36px; height:36px; margin:18px auto 12px; border-radius:50%; border:3px solid #F2A7B8; border-top-color:#26221f; animation:pulso-spin 0.9s linear infinite;"></div>
+        <div style="font-size:14px; color:#6b625c;">Cargando…</div>
+      </div>
+    </div>
+    <!-- Pantalla honesta si un paquete por aire no arranca: si el JS
+      del paquete no monta la app en 10 s, esto aparece en vez de una
+      pantalla blanca sin fin, con un botón que vuelve a la versión
+      anterior (CapacitorUpdater.reset) sin esperar el regreso
+      automático del plugin (30 s, solo con la app abierta). No es un
+      loading: solo aparece cuando la app de verdad no cargó. -->
+    <div id="pulso-fallback" style="display:none; position:fixed; inset:0; z-index:9999; background:#FFF9F0; color:#26221f; align-items:center; justify-content:center; padding:24px; font-family:system-ui, -apple-system, sans-serif;">
+      <div style="max-width:340px; text-align:center;">
+        <div style="font-size:16px; font-weight:800; letter-spacing:2px;">PULSO</div>
+        <h1 style="font-size:20px; line-height:1.3; margin:14px 0 8px;">La actualización no cargó bien</h1>
+        <p style="font-size:15px; line-height:1.5; margin:0 0 20px;">Esta versión no arrancó. Puedes volver a la versión anterior, que sí funcionaba.</p>
+        <button id="pulso-restore-btn" type="button" style="display:block; width:100%; padding:14px; border:0; border-radius:12px; background:#F2A7B8; color:#26221f; font-size:16px; font-weight:700;">Volver a la versión anterior</button>
+        <p id="pulso-fallback-error" style="display:none; font-size:13px; line-height:1.5; margin:16px 0 0;">No se pudo restaurar automáticamente. Borra los datos de la app en Ajustes → Apps → PULSO → Almacenamiento y vuelve a entrar.</p>
+      </div>
+    </div>
+    <script>
+      (function () {
+        var shown = false, timer = null, poll = null;
+        function appMounted() {
+          if (window.__PULSO_READY__) return true;
+          var root = document.getElementById('root');
+          return !!(root && root.children.length > 0);
+        }
+        function hideOverlays() {
+          if (timer) { clearTimeout(timer); timer = null; }
+          if (poll) { clearInterval(poll); poll = null; }
+          var boot = document.getElementById('pulso-boot');
+          if (boot) boot.style.display = 'none';
+          var el = document.getElementById('pulso-fallback');
+          if (el) el.style.display = 'none';
+        }
+        window.__PULSO_MARK_READY__ = function () {
+          window.__PULSO_READY__ = true;
+          hideOverlays();
+        };
+        timer = setTimeout(function () {
+          if (!appMounted() && !shown) {
+            shown = true;
+            var boot = document.getElementById('pulso-boot');
+            if (boot) boot.style.display = 'none';
+            var el = document.getElementById('pulso-fallback');
+            if (el) el.style.display = 'flex';
+          }
+        }, 10000);
+        poll = setInterval(function () {
+          if (appMounted()) hideOverlays();
+        }, 500);
+        document.addEventListener('click', function (e) {
+          if (!e.target || e.target.id !== 'pulso-restore-btn') return;
+          var btn = e.target;
+          btn.disabled = true;
+          btn.textContent = 'Restaurando…';
+          // OJO: en un paquete roto el JS del paquete nunca corrió, así
+          // que el plugin NO está registrado en Capacitor.Plugins. El
+          // puente nativo (window.Capacitor) sí existe siempre: se
+          // registra el plugin a mano y la llamada va directo al
+          // código nativo (reset), sin depender del JS del paquete.
+          var plugin = null;
+          var cap = window.Capacitor;
+          if (cap) {
+            if (cap.Plugins && cap.Plugins.CapacitorUpdater) {
+              plugin = cap.Plugins.CapacitorUpdater;
+            } else if (cap.registerPlugin) {
+              try { plugin = cap.registerPlugin('CapacitorUpdater'); } catch (err) { plugin = null; }
+            }
+          }
+          if (plugin && plugin.reset) {
+            plugin.reset({ toLastSuccessful: true }).then(function () {
+              setTimeout(function () { window.location.reload(); }, 1500);
+            }).catch(function () {
+              btn.disabled = false;
+              btn.textContent = 'Volver a la versión anterior';
+              var err = document.getElementById('pulso-fallback-error');
+              if (err) err.style.display = 'block';
+            });
+          } else {
+            // Sin puente nativo no hay forma de restaurar desde aquí.
+            btn.disabled = false;
+            btn.textContent = 'Volver a la versión anterior';
+            var err2 = document.getElementById('pulso-fallback-error');
+            if (err2) err2.style.display = 'block';
+          }
+        });
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
