@@ -174,6 +174,10 @@ export default function MapView({
   // grabando/en pausa con la hoja contraída). La fila de atribución
   // sube por encima de ella (ver JSX abajo).
   statsCardFloating = false,
+  // Rumbo GPS del trazo (GpsTracker, spec §4): grados 0–360, null
+  // sin rumbo. Con followHeading, el mapa gira siguiéndolo.
+  heading,
+  followHeading,
 }: {
   center?: MapPoint
   zoom?: number
@@ -197,6 +201,10 @@ export default function MapView({
    *  con la hoja contraída): la fila de atribución y el aviso suben
    *  para no taparla ni quedar tapados por ella. */
   statsCardFloating?: boolean
+  /** Rumbo GPS del trazo (GpsTracker, spec §4): grados 0–360, null
+   *  sin rumbo. Con followHeading, el mapa gira siguiéndolo. */
+  heading?: number | null
+  followHeading?: boolean
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
@@ -204,6 +212,26 @@ export default function MapView({
   const fittedRef = useRef<string>('')
   const [online, setOnline] = useState(() => navigator.onLine)
   const [is3d, setIs3d] = useState(false)
+  // Brújula (spec §3): bearing real del mapa, suscrito al evento
+  // `rotate` de MapLibre (gesto de dos dedos, easeTo, seguir rumbo).
+  // La aguja «N» rota con él; tocar la brújula vuelve al norte y
+  // apaga el seguimiento de rumbo.
+  const [bearing, setBearing] = useState(0)
+  // Seguimiento de rumbo en curso: se enciende cuando GpsTracker lo
+  // pide (grabando/en pausa con rumbo válido) y se apaga al tocar la
+  // brújula o cuando GpsTracker deja de pedirlo (pausa/terminar).
+  const [headingFollow, setHeadingFollow] = useState(false)
+  useEffect(() => { setHeadingFollow(!!followHeading) }, [followHeading])
+  // Seguir rumbo: cuando el rumbo cambia > 10° respecto al bearing
+  // actual, easeTo con el nuevo bearing sin tocar pitch/zoom/centro.
+  // Sin rumbo (parado, sin fix) no se gira solo.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !headingFollow || heading == null) return
+    const current = map.getBearing()
+    const diff = Math.abs(((heading - current + 540) % 360) - 180)
+    if (diff > 10) map.easeTo({ bearing: heading, duration: 500 })
+  }, [heading, headingFollow])
   // Seguimiento en vivo: con follow, el mapa centra tu posición en
   // cada fix GPS. ANTES el mapa "no se movía": en realidad los puntos
   // nunca llegaban (la distancia se quedaba en 0 por el filtro de
@@ -586,6 +614,8 @@ export default function MapView({
     // volver a centrarte. El mapa sigue dibujando la ruta y el marcador
     // "Estás aquí" aunque no te siga.
     map.on('dragstart', () => setFollowingBoth(false))
+    // Brújula: el bearing real del mapa (gesto, easeTo, seguir rumbo).
+    map.on('rotate', () => setBearing(map.getBearing()))
     // Capas propias (ruta rosa PULSO con borde blanco + guía lila):
     // setStyle las borra, así que se vuelven a poner en cada carga
     // de estilo.
@@ -743,18 +773,12 @@ export default function MapView({
     setIs3d(next)
     map.easeTo({ pitch: next ? 55 : 0, bearing: next ? map.getBearing() : 0, duration: 600 })
   }
-  function rotate(delta: number) {
-    const map = mapRef.current
-    if (!map) return
-    if (!is3d) setIs3d(true)
-    map.easeTo({ bearing: map.getBearing() + delta, pitch: 55, duration: 400 })
-  }
-  // Volver al norte: doble toque en "⟳ Girar" endereza el mapa
-  // (bearing 0, sin tocar la inclinación). El doble toque también
-  // dispara dos clics (dos giros de 45°), pero el reseteo llega
-  // después y el mapa termina en norte.
+  // Volver al norte: la brújula endereza el mapa (bearing 0, sin
+  // tocar la inclinación) y apaga el seguimiento de rumbo (spec
+  // §3): tocarla es decir «ya no me sigas girando».
   function resetNorth() {
     const map = mapRef.current
+    setHeadingFollow(false)
     if (!map) return
     map.easeTo({ bearing: 0, duration: 400 })
   }
@@ -818,13 +842,20 @@ export default function MapView({
   // no taparlo (ver JSX abajo).
   const showFollowBtn = follow && points && points.length > 0 && !following
   // H7: en mapa no inmersivo bajo (por defecto 220 px) la columna de
-  // 5 botones de 44 px (5×44 = 220) recorta «Girar» y la fila de
+  // 5 botones de 44 px (5×44 = 220) recorta la brújula y la fila de
   // atribución (bottom-8, ~36 px de alto) le pisa ~4 px. Con altura
   // < 300 px los botones pasan a 28 px (5×28 = 140 + top-2 = 148):
-  // «Girar» queda entero y la fila queda libre. El mapa inmersivo y
+  // la brújula queda entera y la fila queda libre. El mapa inmersivo y
   // el de 320 px conservan los 44 px táctiles.
   const compactControls = !immersive && height < 300
   const ctrlBtnH = compactControls ? 'h-7' : 'h-11'
+  // Píldora de rumbo (spec §3): bearing normalizado a 0–360 y cardinal
+  // de 8 puntos. La aguja rota con -bearing: con bearing 90° el norte
+  // apunta a la izquierda de la pantalla, así que el signo es negativo
+  // (igual que la maqueta, rotate(-heading), y que el NavigationControl
+  // de MapLibre); con +bearing la brújula mentiría.
+  const normBearing = ((bearing % 360) + 360) % 360
+  const bearingCardinal = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'][Math.round(normBearing / 45) % 8]
 
   return (
     <div className={immersive ? 'relative flex h-full flex-col' : 'relative'}>
@@ -897,31 +928,47 @@ export default function MapView({
             {is3d ? 'Vista 3D · gira con dos dedos' : 'Toca 3D para inclinar el mapa'}
           </p>
         </div>
-        {/* Controles flotantes en UN solo grupo: zoom, ubicación, 2D/3D
-            y girar. Antes eran 6 botones sueltos y pegados; ahora van
-            en una tarjeta con divisores, sin superposiciones y con
-            tamaño táctil (44 px de alto). La rotación es un solo botón:
-            tocar gira 45° y el doble toque vuelve al norte. La
-            atribución de MapLibre queda abajo a la derecha, dentro del
-            contenedor del mapa: la hoja inferior es hermana flex bajo
-            el mapa, así que nunca la tapa en ningún estado. */}
+        {/* Controles flotantes en UN solo grupo, en el orden de la
+            maqueta (spec §3): brújula arriba, «◎ Ubicación» justo
+            debajo, zoom y 2D/3D. Antes eran 6 botones sueltos y
+            pegados; ahora van en una tarjeta con divisores, sin
+            superposiciones y con tamaño táctil (44 px de alto). La
+            brújula ocupa el lugar de «⟳ Girar» (eliminado): girar
+            sigue por gesto de dos dedos / rotación táctil de
+            MapLibre. La atribución de MapLibre queda abajo a la
+            derecha, dentro del contenedor del mapa: la hoja inferior
+            es hermana flex bajo el mapa, así que nunca la tapa en
+            ningún estado. */}
         <div className="pulso-map-controls-top absolute right-2 top-2 z-10 flex flex-col divide-y divide-base-300 overflow-hidden rounded-2xl bg-base-100/95 shadow-lg">
-          <button type="button" onClick={() => zoomBy(1)} aria-label="Acercar el mapa"
-            className={`flex ${ctrlBtnH} w-28 items-center justify-center text-lg font-black text-base-content`}>+</button>
-          <button type="button" onClick={() => zoomBy(-1)} aria-label="Alejar el mapa"
-            className={`flex ${ctrlBtnH} w-28 items-center justify-center text-lg font-black text-base-content`}>−</button>
+          <button type="button" onClick={resetNorth}
+            title="Volver al norte (apaga el seguimiento de rumbo)"
+            aria-label="Brújula: volver al norte"
+            className={`flex ${ctrlBtnH} w-28 items-center justify-center gap-1 text-xs font-black text-base-content`}>
+            <span aria-hidden="true" style={{ transform: `rotate(${-bearing}deg)` }} className="flex flex-col items-center leading-none transition-transform duration-300">
+              <span className="text-[10px] font-black leading-none text-red-600">N</span>
+              <span className="text-[10px] leading-none">▲</span>
+            </span>
+            Brújula
+          </button>
+          {/* Píldora de rumbo, junto a la brújula en la misma tarjeta:
+              cardinal + grados del bearing actual (p. ej. «N · 0°»).
+              Solo lectura, mismo estilo que los demás controles. */}
+          <p aria-label={`Rumbo ${bearingCardinal}, ${Math.round(normBearing)} grados`}
+            className={`flex ${ctrlBtnH} w-28 items-center justify-center text-xs font-black text-base-content`}>
+            {bearingCardinal} · {Math.round(normBearing)}°
+          </p>
           {points !== undefined && (
             <button type="button" onClick={locateMe} disabled={(!points || points.length === 0) && !userPosition} aria-label="Centrar en mi ubicación"
               className={`flex ${ctrlBtnH} w-28 items-center justify-center gap-1 text-xs font-black text-base-content disabled:opacity-40`}>◎ Ubicación</button>
           )}
+          <button type="button" onClick={() => zoomBy(1)} aria-label="Acercar el mapa"
+            className={`flex ${ctrlBtnH} w-28 items-center justify-center text-lg font-black text-base-content`}>+</button>
+          <button type="button" onClick={() => zoomBy(-1)} aria-label="Alejar el mapa"
+            className={`flex ${ctrlBtnH} w-28 items-center justify-center text-lg font-black text-base-content`}>−</button>
           <button type="button" onClick={toggle3d} aria-label="Cambiar vista 2D o 3D"
             className={`flex ${ctrlBtnH} w-28 items-center justify-center text-xs font-black ${is3d ? 'bg-pulso text-night' : 'text-base-content'}`}>
             {is3d ? '3D ✓' : '2D'}
           </button>
-          <button type="button" onClick={() => rotate(45)} onDoubleClick={resetNorth}
-            title="Tocar: girar 45° · Doble toque: volver al norte"
-            aria-label="Girar el mapa (doble toque para volver al norte)"
-            className={`flex ${ctrlBtnH} w-28 items-center justify-center gap-1 text-xs font-black text-base-content`}>⟳ Girar</button>
         </div>
         {/* Atribución Mapbox + fuentes: el logo de Mapbox y el enlace
             «Improve this map» solo se muestran con el fondo deportivo

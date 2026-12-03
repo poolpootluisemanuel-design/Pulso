@@ -7,6 +7,7 @@ import { postDisplayText } from '../lib/routeShare'
 import { isNative } from '../lib/native'
 import { Avatar, ChipToggle, PulsoBtn, PulsoCard, Empty, Field, SectionTitle, StatRow, inputCls, selectCls } from './ui'
 import PublicProfile from './PublicProfile'
+import TrainingSections from './TrainingSections'
 import type { SearchBackHandle } from './Search'
 
 const FAILED_KIND_LABEL: Record<string, string> = {
@@ -20,7 +21,7 @@ const FAILED_KIND_LABEL: Record<string, string> = {
   'chat-message': 'Mensaje del chat',
 }
 
-export default function ProfileTab({ user, profile, posts, workouts, onRefresh, onSignOut, onShowTutorial, onShowPermissions, onGoAdmin, gpsActive = false, backButtonRef }: { user: AuthUser; profile: Profile; posts: Post[]; /** Entrenamientos propios, ya cargados por App (NB5, Fase 5): ProfileTab ya no hace su propia query. */ workouts: Workout[]; onRefresh: () => void; onSignOut: () => void; onShowTutorial?: () => void; onShowPermissions?: () => void; onGoAdmin?: () => void; /** Grabación GPS activa: la hoja «Ver como me ven» sube 52 px (Fase 5, 6b). */ gpsActive?: boolean; /** Botón atrás (patrón ref de Search, spec §3.4): si la vista previa «Ver como me ven» está abierta, atrás la cierra (N8, Fase 5). */ backButtonRef?: MutableRefObject<SearchBackHandle | null> }) {
+export default function ProfileTab({ user, profile, posts, workouts, onRefresh, onSignOut, onShowTutorial, onShowPermissions, onGoAdmin, gpsActive = false, backButtonRef, onSavedGoHome }: { user: AuthUser; profile: Profile; posts: Post[]; /** Entrenamientos propios, ya cargados por App (NB5, Fase 5): ProfileTab ya no hace su propia query. */ workouts: Workout[]; onRefresh: () => void; onSignOut: () => void; onShowTutorial?: () => void; onShowPermissions?: () => void; onGoAdmin?: () => void; /** Grabación GPS activa: la hoja «Ver como me ven» sube 52 px (Fase 5, 6b). */ gpsActive?: boolean; /** Botón atrás (patrón ref de Search, spec §3.4): si la vista previa «Ver como me ven» está abierta, atrás la cierra (N8, Fase 5). */ backButtonRef?: MutableRefObject<SearchBackHandle | null>; /** A4 (igual que en Train): al publicar un recorrido desde el historial, ir a Inicio. */ onSavedGoHome?: () => void }) {
   const [name, setName] = useState(profile.name)
   const [zone, setZone] = useState(profile.zone)
   const [bio, setBio] = useState(profile.bio)
@@ -167,6 +168,15 @@ export default function ProfileTab({ user, profile, posts, workouts, onRefresh, 
             { label: 'Racha', value: streak, unit: 'días' },
           ]}
         />
+      </PulsoCard>
+
+      {/* (2b) Entrenamiento: Entrenador IA, registro manual, historial
+          e importar — mudados de Entrenar (decisión dashboard #2,
+          spec docs/spec-entrenar-limpio-brujula.md). Va justo después
+          de «Mis números», como en la maqueta. */}
+      <PulsoCard>
+        <SectionTitle className="mb-2">Entrenamiento</SectionTitle>
+        <TrainingSections profile={profile} workouts={workouts} posts={posts} onRefresh={onRefresh} onSavedGoHome={onSavedGoHome} />
       </PulsoCard>
 
       {/* (3) Mis publicaciones (misma lista compacta, piel nueva;

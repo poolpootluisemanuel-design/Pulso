@@ -682,7 +682,7 @@ export default function App() {
           ) : null
         ) : (
           <div className={`pulso-tab-in ${tab === 'entrenar' ? '' : 'hidden'}`}>
-            <Train key={trainKey} profile={profile} workouts={workouts} posts={posts} onRefresh={loadAll} onActivity={(a) => setActivity((prev) => ({ ...prev, gps: a.gps }))} guideRoute={guideRoute} onGuideDone={() => setGuideRoute(null)} backButtonRef={trainBackRef} onSavedGoHome={() => goTab('inicio')} />
+            <Train key={trainKey} profile={profile} workouts={workouts} posts={posts} onRefresh={loadAll} onActivity={(a) => setActivity((prev) => ({ ...prev, gps: a.gps }))} guideRoute={guideRoute} onGuideDone={() => setGuideRoute(null)} backButtonRef={trainBackRef} onSavedGoHome={() => goTab('inicio')} onGoProfile={() => goTab('perfil')} />
           </div>
         )}
         {tab === 'perfil' && (
@@ -707,7 +707,7 @@ export default function App() {
                 </PulsoCard>
               </div>
             ) : (
-              <ProfileTab user={user} profile={profile} posts={posts} workouts={workouts} onRefresh={loadAll} onSignOut={() => { setUser(null); setProfile(null) }} onShowTutorial={() => setShowTutorial(true)} onShowPermissions={() => setShowPermissions(true)} onGoAdmin={() => setPerfilView('admin')} gpsActive={activity.gps?.active === true} backButtonRef={profileBackRef} />
+              <ProfileTab user={user} profile={profile} posts={posts} workouts={workouts} onRefresh={loadAll} onSignOut={() => { setUser(null); setProfile(null) }} onShowTutorial={() => setShowTutorial(true)} onShowPermissions={() => setShowPermissions(true)} onGoAdmin={() => setPerfilView('admin')} gpsActive={activity.gps?.active === true} backButtonRef={profileBackRef} onSavedGoHome={() => goTab('inicio')} />
             )}
           </div>
         )}

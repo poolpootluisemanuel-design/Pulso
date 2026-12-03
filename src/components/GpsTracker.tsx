@@ -47,6 +47,18 @@ function loadSavedGps(): SavedGps | null {
   }
 }
 
+/** Rumbo (bearing) entre dos puntos, en grados 0–360 (0 = norte).
+ *  El GPS no trae heading: se calcula del trazo entre los dos
+ *  últimos puntos aceptados (spec §4). */
+function bearingBetween(a: Point, b: Point): number {
+  const dLng = ((b.lng - a.lng) * Math.PI) / 180
+  const la1 = (a.lat * Math.PI) / 180
+  const la2 = (b.lat * Math.PI) / 180
+  const y = Math.sin(dLng) * Math.cos(la2)
+  const x = Math.cos(la1) * Math.sin(la2) - Math.sin(la1) * Math.cos(la2) * Math.cos(dLng)
+  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360
+}
+
 /** Mediana de una lista (A2: velocidad sostenida, no instantánea). */
 function medianOf(nums: number[]): number {
   if (nums.length === 0) return 0
@@ -63,10 +75,10 @@ function medianOf(nums: number[]): number {
  *  al volver queda en pausa, lista para reanudar donde iba.
  *  Con `guide` (ruta recomendada elegida en Rutas), la ruta
  *  se dibuja como línea teal punteada de referencia mientras grabas. */
-export default function GpsTracker({ profile, onSave, onCancel, onProgress, guide, onClearGuide, children, sheetState, onSheetStateChange, headerActions }: { profile?: Profile; onSave: (r: GpsResult) => void | Promise<void>; onCancel: () => void; onProgress?: (p: GpsProgress) => void; guide?: RecommendedRoute | null; onClearGuide?: () => void
-  /** Contenido extra al final de la hoja (Train lo usa para el
-   *  resumen, el plan del coach, el registro manual, el historial y
-   *  la importación: todo vive dentro de la hoja inferior). */
+export default function GpsTracker({ profile, onSave, onCancel, onShowManual, onProgress, guide, onClearGuide, children, sheetState, onSheetStateChange, headerActions }: { profile?: Profile; onSave: (r: GpsResult) => void | Promise<void>; onCancel: () => void; /** «Registrar manual» va a Perfil › Entrenamiento (Train lo cablea a goTab('perfil')); sin él, onCancel es el respaldo. */ onShowManual?: () => void; onProgress?: (p: GpsProgress) => void; guide?: RecommendedRoute | null; onClearGuide?: () => void
+  /** Contenido extra al final de la hoja (Train lo usa solo para la
+   *  tarjeta de publicar tras guardar GPS; el resto de secciones
+   *  vive en Perfil › Entrenamiento). */
   children?: ReactNode
   /** Estado de la hoja controlado por Train (contraída ~76 px /
    *  media 42% / expandida 85%, como en Sesiones → Mapa). Sin él,
@@ -191,6 +203,11 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
   const motionGrantedRef = useRef<boolean | null>(null)
   const [error, setError] = useState(saved ? 'Tienes una grabación sin terminar. Toca Reanudar para seguir donde ibas.' : '')
   const [points, setPoints] = useState<Point[]>(saved?.points || [])
+  // Rumbo GPS del trazo (spec §4): bearing entre los dos últimos
+  // puntos aceptados, solo si el desplazamiento es ≥ 10 m (evita
+  // jitter parado). null = sin rumbo (parado, sin fix): la brújula
+  // solo refleja el bearing del mapa, no inventa dirección.
+  const [heading, setHeading] = useState<number | null>(null)
   // Posición actual aceptada (ya pasó el filtro anti-deriva): es la
   // que usa la navegación guiada, para no dar indicaciones con saltos.
   const [currentPos, setCurrentPos] = useState<Point | null>(saved?.points?.length ? saved.points[saved.points.length - 1] : null)
@@ -619,6 +636,10 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
     // ya vuelve a marcar).
     lastPoint.current = next
     anchorAtRef.current = now
+    // Rumbo del trazo: solo con desplazamiento real (≥ 10 m desde el
+    // último punto aceptado); parado no se actualiza, así el mapa no
+    // gira solo por jitter del GPS.
+    if (d >= 0.010) setHeading(bearingBetween(prev, next))
     jumpDiscardsRef.current = 0
     speedDiscardsRef.current = 0
     setSpeedWarning(false)
@@ -895,6 +916,8 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
         offlineNote="📶 Sin internet: el mapa no carga las calles, pero tu ruta se sigue grabando con GPS."
         immersive
         statsCardFloating={statsCardFloating}
+        heading={heading}
+        followHeading={(status === 'recording' || status === 'paused') && heading !== null}
       />
     </Suspense>
   )
@@ -921,7 +944,7 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
   // hay guía y justo después de la caja de navegación cuando hay
   // guía activa, para que nunca tape la pastilla «🏃 Entrenar» ni el
   // badge de GPS ni los controles del mapa (flotando en media tapaba
-  // «Girar» y «2D/3D»). En modo dock la hoja es un hermano flex
+  // la brújula y «2D/3D»). En modo dock la hoja es un hermano flex
   // del mapa, sin z-10 (ese z-10 solo existe en la rama no-dock de
   // MapBottomSheet): la separación es por layout, no por apilado
   // (N3). La tarjeta flota a bottom-12 para librar el control de
@@ -982,7 +1005,7 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
         {/* T1b (H2b): la tarjeta flota sobre el mapa SOLO si la hoja
             está contraída (en media o expandida vive dentro de la
             hoja): en media flotando tapaba los controles del mapa
-            (Girar, 2D/3D). bottom-12 libra el control de
+            (brújula, 2D/3D). bottom-12 libra el control de
             atribución compacto de MapLibre, abajo a la derecha (H2);
             arriba están la pastilla (safe-area+10 px) y los controles
             derechos del mapa (safe-area+58 px; la columna izquierda
@@ -1104,7 +1127,7 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
             )}
             {error && <p className="alert alert-error py-2 text-sm">{error}</p>}
             <button type="button" className="btn btn-primary btn-lg w-full text-lg font-bold shadow-lg" onClick={start}>▶ Iniciar grabación GPS</button>
-            <button type="button" className="w-full text-center text-sm text-base-content/60 underline" onClick={onCancel}>Ver registro manual</button>
+            <button type="button" className="w-full text-center text-sm text-base-content/60 underline" onClick={onShowManual ?? onCancel} title="Ir a Perfil › Entrenamiento">Registrar manual</button>
           </div>
         )}
 
@@ -1265,9 +1288,7 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
       )}
 
       {/* Secciones de Entrenar dentro de la hoja (las pasa Train):
-          publicar, resumen, plan del coach, registro manual,
-          historial e importación. Nada se elimina: solo cambia
-          dónde se ve. */}
+          solo la tarjeta de publicar tras guardar GPS. */}
       {children}
       </div>
       </MapBottomSheet>
@@ -1284,8 +1305,8 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
           (o auto) y muestra la vista previa a grabar en la hoja;
           NO arranca el GPS directo. «Cambiar» en la vista previa
           pone chosen=false y reabre este overlay. «Registrar
-          manual» marca elegido y expande la hoja (onCancel), donde
-          queda el formulario manual debajo de la vista previa. */}
+          manual» va a Perfil › Entrenamiento (onShowManual), no
+          expande la hoja. */}
       {elegirOpen && (
         <div className="absolute inset-0 z-30 overflow-y-auto bg-base-100">
           <div className="mx-auto w-full max-w-xl space-y-3 px-4 pb-6" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)' }}>
@@ -1318,7 +1339,7 @@ export default function GpsTracker({ profile, onSave, onCancel, onProgress, guid
             ))}
             <p className="text-center text-xs text-base-content/60">Caminata hasta 9 km/h · Correr hasta 21 km/h · Ciclismo hasta 54 km/h. Si vas más rápido que tu deporte, la distancia no se suma.</p>
             <p className="text-center text-xs text-base-content/60">Automático detecta tu deporte por tu velocidad sostenida; entre 15 y 20 km/h te pregunta antes de decidir.</p>
-            <button type="button" className="w-full text-center text-sm text-base-content/60 underline" onClick={() => { setChosen(true); onCancel() }}>Registrar manual</button>
+            <button type="button" className="w-full text-center text-sm text-base-content/60 underline" onClick={() => { if (onShowManual) { onShowManual(); return } setChosen(true); onCancel() }} title="Ir a Perfil › Entrenamiento">Registrar manual</button>
           </div>
         </div>
       )}
