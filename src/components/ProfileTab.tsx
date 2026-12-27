@@ -154,14 +154,14 @@ export default function ProfileTab({ user, profile, posts, workouts, onRefresh, 
           <Avatar name={profile.name} size={56} />
           <div className="min-w-0">
             <p className="truncate text-lg font-bold">{profile.name}</p>
-            <p className="text-sm text-base-content/70">{profile.zone}</p>
-            <p className="truncate text-sm text-base-content/70">{user.email}</p>
+            <p className="text-sm pulso-text-soft">{profile.zone}</p>
+            <p className="truncate text-sm pulso-text-soft">{user.email}</p>
           </div>
         </div>
         <PulsoBtn variant="teal" className="mt-3 w-full" onClick={() => setShowPreview(true)}>
           👀 Ver como me ven
         </PulsoBtn>
-        <p className="mt-1 text-center text-xs text-base-content/70">
+        <p className="mt-1 text-center text-xs pulso-text-soft">
           Así se ve tu perfil para los demás: sin tu correo y sin botones de editar.
         </p>
       </PulsoCard>
@@ -202,11 +202,11 @@ export default function ProfileTab({ user, profile, posts, workouts, onRefresh, 
           <ul className="space-y-2">
             {myPosts.map((p) => (
               <li key={p.id} className="rounded-xl bg-base-200 p-2">
-                <p className="text-xs text-base-content/70">{new Date(p.created_at).toLocaleString('es-MX')}</p>
+                <p className="text-xs pulso-text-soft">{new Date(p.created_at).toLocaleString('es-MX')}</p>
                 {/* Un recorrido muestra su nota (o su resumen), nunca el marcador con la ruta codificada. */}
                 <p className="mt-0.5 text-sm">{postDisplayText(p.text)}</p>
                 <button
-                  className="mt-1 text-xs font-bold text-red-600 underline"
+                  className="mt-1 flex min-h-11 items-center text-xs font-bold text-error underline"
                   onClick={() => {
                     if (deleteConfirm === p.id) removePost(p.id)
                     else setDeleteConfirm(p.id)
@@ -249,7 +249,7 @@ export default function ProfileTab({ user, profile, posts, workouts, onRefresh, 
           </div>
           <Field label="Bio"><input className={inputCls} value={bio} onChange={(e) => setBio(e.target.value)} placeholder="Cuéntanos cómo entrenas…" /></Field>
           <label className="flex items-center gap-2 text-sm font-medium">
-            <input type="checkbox" checked={beginner} onChange={(e) => setBeginner(e.target.checked)} />
+            <input type="checkbox" className="h-5 w-5 accent-primary" checked={beginner} onChange={(e) => setBeginner(e.target.checked)} />
             🌱 Soy principiante (modo sin comparación)
           </label>
           <div>
@@ -285,7 +285,7 @@ export default function ProfileTab({ user, profile, posts, workouts, onRefresh, 
           <PulsoBtn type="submit" variant="coral" className="w-full">Guardar perfil</PulsoBtn>
         </form>
         <div className="mt-4 border-t border-base-300 pt-3">
-          <button className="font-semibold text-base-content underline" onClick={() => setShowPw(!showPw)}>
+          <button className="flex min-h-11 items-center font-semibold text-base-content underline" onClick={() => setShowPw(!showPw)}>
             Cambiar mi contraseña
           </button>
           {showPw && (
@@ -302,16 +302,16 @@ export default function ProfileTab({ user, profile, posts, workouts, onRefresh, 
       {failedOps.length > 0 && (
         <PulsoCard>
           <SectionTitle className="mb-1">⚠️ No se pudieron subir ({failedOps.length})</SectionTitle>
-          <p className="mb-2 text-xs text-base-content/70">
+          <p className="mb-2 text-xs pulso-text-soft">
             Estas cosas fallaron 3 veces al subir a la nube por un motivo que no es tu internet. No se perdieron del teléfono, pero no están en tu cuenta. Revisa el motivo y descarta las que ya no importen.
           </p>
           <ul className="space-y-2">
             {failedOps.map((f) => (
               <li key={`${f.kind}-${f.failedAt}`} className="rounded-xl bg-error/10 p-2">
-                <p className="text-sm font-bold text-red-700">{FAILED_KIND_LABEL[f.kind] || f.kind}</p>
-                <p className="break-words text-xs text-red-700">{f.error}</p>
+                <p className="text-sm font-bold text-error">{FAILED_KIND_LABEL[f.kind] || f.kind}</p>
+                <p className="break-words text-xs text-error">{f.error}</p>
                 <button
-                  className="mt-1 text-xs font-bold text-red-700 underline"
+                  className="mt-1 flex min-h-11 items-center text-xs font-bold text-error underline"
                   onClick={() => {
                     clearFailedOp(f.id, f.failedAt)
                     setFailedOps(listFailedOps())
@@ -330,16 +330,16 @@ export default function ProfileTab({ user, profile, posts, workouts, onRefresh, 
         <SectionTitle className="mb-1">Ayuda y sesión</SectionTitle>
         <ul className="divide-y divide-base-300">
           <li>
-            <button className="flex w-full items-center justify-between py-3 text-left font-semibold" onClick={() => onShowTutorial?.()}>
+            <button className="pulso-press flex min-h-11 w-full items-center justify-between py-3 text-left font-semibold text-base-content" onClick={() => onShowTutorial?.()}>
               <span>📖 Ver tutorial</span>
-              <span className="text-base-content/40">›</span>
+              <span className="pulso-text-soft">›</span>
             </button>
           </li>
           {isNative() && (
             <li>
-              <button className="flex w-full items-center justify-between py-3 text-left font-semibold" onClick={() => onShowPermissions?.()}>
+              <button className="pulso-press flex min-h-11 w-full items-center justify-between py-3 text-left font-semibold text-base-content" onClick={() => onShowPermissions?.()}>
                 <span>🔐 Dar todos los permisos</span>
-                <span className="text-base-content/40">›</span>
+                <span className="pulso-text-soft">›</span>
               </button>
             </li>
           )}
@@ -347,23 +347,23 @@ export default function ProfileTab({ user, profile, posts, workouts, onRefresh, 
               desde aquí (solo el dueño). No hay contenido embebido. */}
           {profile.is_admin === true && onGoAdmin && (
             <li>
-              <button className="flex w-full items-center justify-between py-3 text-left font-semibold" onClick={onGoAdmin}>
+              <button className="pulso-press flex min-h-11 w-full items-center justify-between py-3 text-left font-semibold text-base-content" onClick={onGoAdmin}>
                 <span>🛠️ Administración</span>
-                <span className="text-base-content/40">›</span>
+                <span className="pulso-text-soft">›</span>
               </button>
             </li>
           )}
           <li>
             <button
-              className="flex w-full items-center justify-between py-3 text-left font-semibold text-red-700"
+              className="pulso-press flex min-h-11 w-full items-center justify-between py-3 text-left font-semibold text-error"
               onClick={async () => { await signOut(); onSignOut() }}
             >
               <span>Cerrar sesión</span>
-              <span className="text-base-content/40">›</span>
+              <span className="pulso-text-soft">›</span>
             </button>
           </li>
         </ul>
-        <p className="mt-2 text-xs text-base-content/70">
+        <p className="mt-2 text-xs pulso-text-soft">
           El tutorial y los permisos solo salen solos la primera vez; desde aquí los puedes volver a abrir cuando quieras.
         </p>
       </PulsoCard>

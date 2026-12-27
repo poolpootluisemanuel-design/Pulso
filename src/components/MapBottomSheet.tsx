@@ -32,7 +32,7 @@ function stepSheet(state: SheetState, dir: 1 | -1): SheetState {
   return SHEET_ORDER[Math.min(SHEET_ORDER.length - 1, Math.max(0, i))]
 }
 
-export default function MapBottomSheet({ title, count, children, dock = false, header, collapsedTitle, state, onStateChange, sheetClassName }: {
+export default function MapBottomSheet({ title, count, children, dock = false, header, collapsedTitle, state, onStateChange, sheetClassName, mediumDockClassName }: {
   title: string
   count: number
   children: ReactNode
@@ -52,11 +52,14 @@ export default function MapBottomSheet({ title, count, children, dock = false, h
    *  y empieza en media, como antes. */
   state?: SheetState
   onStateChange?: (s: SheetState) => void
-  /** Fondo de la hoja (por defecto marfil #FFF9F0). Entrenar pasa
-   *  `bg-base-100` para que la hoja siga su tema claro/oscuro
-   *  (data-theme="pulso" / "pulso-dark"); Sesiones no lo pasa y
-   *  queda exactamente como antes. */
+  /** Fondo de la hoja: por defecto `bg-base-100`, sigue el tema
+   *  global claro/oscuro (etapa 0). Solo se pasa otro fondo cuando
+   *  es intencional (p. ej. Tutorial `bg-night text-white`). */
   sheetClassName?: string
+  /** Alto de la posición media en modo dock (móvil). Por defecto
+   *  42%; Entrenar pide 50% para que «Iniciar» y Pausar/Terminar
+   *  quepan sin scroll en la hoja media (etapa 2, ronda 1). */
+  mediumDockClassName?: string
 }) {
   const [inner, setInner] = useState<SheetState>('medium')
   const sheetState = state ?? inner
@@ -105,12 +108,12 @@ export default function MapBottomSheet({ title, count, children, dock = false, h
 
   return (
     <div className={dock
-      ? `relative w-full shrink-0 transition-all duration-300 ${collapsed ? 'h-[76px]' : expanded ? 'h-[85%]' : 'h-[42%]'} md:h-full md:w-[380px]`
+      ? `relative w-full shrink-0 transition-all duration-300 ${collapsed ? 'h-[76px]' : expanded ? 'h-[85%]' : (mediumDockClassName ?? 'h-[42%]')} md:h-full md:w-[380px]`
       : 'absolute inset-x-0 bottom-0 z-10'}>
       <div
         className={dock
-          ? `flex h-full flex-col overflow-hidden rounded-t-3xl shadow-2xl transition-all duration-300 md:rounded-l-3xl md:rounded-tr-none ${sheetClassName ?? 'bg-[#FFF9F0]'}`
-          : `flex flex-col overflow-hidden rounded-t-3xl shadow-2xl transition-all duration-300 ${sheetClassName ?? 'bg-[#FFF9F0]'} ${collapsed ? 'max-h-[76px]' : expanded ? 'max-h-[85dvh]' : 'max-h-[42dvh]'}`}
+          ? `flex h-full flex-col overflow-hidden rounded-t-3xl shadow-2xl transition-all duration-300 md:rounded-l-3xl md:rounded-tr-none ${sheetClassName ?? 'bg-base-100'}`
+          : `flex flex-col overflow-hidden rounded-t-3xl shadow-2xl transition-all duration-300 ${sheetClassName ?? 'bg-base-100'} ${collapsed ? 'max-h-[76px]' : expanded ? 'max-h-[85dvh]' : 'max-h-[42dvh]'}`}
       >
         {/* Zona de arrastre: tirador + encabezado (ver arriba). En
             escritorio (dock) el tirador se esconde y el panel es fijo. */}
@@ -162,8 +165,8 @@ export default function MapBottomSheet({ title, count, children, dock = false, h
           )}
         </div>
         <div className={dock
-          ? `min-h-0 flex-1 overflow-y-auto px-4 pb-3 ${collapsed ? 'hidden md:block' : ''}`
-          : `min-h-0 flex-1 overflow-y-auto px-4 pb-3 ${collapsed ? 'hidden' : ''}`}
+          ? `pulso-sheet-scroll min-h-0 flex-1 overflow-y-auto px-4 ${collapsed ? 'hidden md:block' : ''}`
+          : `pulso-sheet-scroll min-h-0 flex-1 overflow-y-auto px-4 ${collapsed ? 'hidden' : ''}`}
         >
           {children}
         </div>

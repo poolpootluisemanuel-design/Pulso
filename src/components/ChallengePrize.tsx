@@ -28,18 +28,18 @@ export default function ChallengePrize({ challenge, business, completed = false 
 
   const label = prizeText || (business ? `Premio de ${business.name}` : '')
   return (
-    <div className="mt-2 rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2">
+    <div className="mt-2 rounded-2xl border border-warning bg-warning text-warning-content px-3 py-2">
       {completed ? (
-        <p className="text-sm font-bold text-amber-900">🏆 Premio: {label}</p>
+        <p className="text-sm font-bold">🏆 Premio: {label}</p>
       ) : (
-        <p className="text-sm font-bold text-amber-900">🎁 Premio al completarlo: {label}</p>
+        <p className="text-sm font-bold">🎁 Premio al completarlo: {label}</p>
       )}
       {business && (
-        <p className="text-xs text-amber-800">
+        <p className="text-xs font-semibold">
           {business.name} · {business.zone}
         </p>
       )}
-      {completed && <p className="text-xs font-semibold text-amber-800">¡Reto completado!</p>}
+      {completed && <p className="text-xs font-semibold">¡Reto completado!</p>}
     </div>
   )
 }

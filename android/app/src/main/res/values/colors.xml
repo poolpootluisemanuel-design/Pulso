@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="pulso_ivory">#FFF9F0</color>
+    <color name="pulso_plum">#1E141D</color>
+    <color name="pulso_primary">#D6336C</color>
+    <color name="pulso_primary_dark">#B02558</color>
+    <color name="colorPrimary">@color/pulso_primary</color>
+    <color name="colorPrimaryDark">@color/pulso_plum</color>
+    <color name="colorAccent">@color/pulso_primary</color>
+</resources>

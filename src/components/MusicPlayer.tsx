@@ -566,7 +566,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     <div
       ref={sheetRef}
       className={!expanded
-        ? 'flex items-center gap-2 rounded-2xl bg-night px-2 py-2 text-white shadow-xl shadow-night/40'
+        ? 'pulso-dock flex items-center gap-2 rounded-2xl px-2 py-2'
         : 'pulso-player-sheet overflow-y-auto rounded-t-3xl border border-base-300 bg-base-100 shadow-xl shadow-night/20 transition-transform duration-300 ease-out'}
       style={expanded ? { transform: dragging ? `translateY(${dragY}px)` : `translateY(${sheetIn ? 0 : 100}%)`, opacity: sheetIn || dragging ? 1 : 0 } : undefined}
     >
@@ -574,14 +574,14 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
         <>
           <button
             onClick={togglePlay}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-pulso text-night"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-pulso text-night"
             aria-label={anyPlaying ? 'Pausar música' : 'Reproducir música'}
           >
             {anyPlaying ? <IconPause className="h-5 w-5" /> : <IconPlay className="h-5 w-5" />}
           </button>
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-bold">🎵 {miniTitle}</p>
-            <p className="truncate text-xs text-white/60">{localPlaying ? 'Sonando…' : 'En pausa'} · Música local</p>
+            <p className="pulso-dock-soft truncate text-xs">{localPlaying ? 'Sonando…' : 'En pausa'} · Música local</p>
             {currentLocal && (
               <SeekBar current={trackTime.current} total={trackTime.duration || (currentLocal.durationMs ? currentLocal.durationMs / 1000 : 0)} onSeek={seekLocal} dark />
             )}
@@ -590,14 +590,14 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
             <>
               <button
                 onClick={() => playLocal((localIndex - 1 + localTracks.length) % localTracks.length)}
-                className="inline-flex shrink-0 items-center justify-center rounded-full bg-white/10 p-2"
+                className="inline-flex shrink-0 items-center justify-center rounded-full bg-white/10 p-3"
                 aria-label="Canción anterior"
               >
                 <IconSkipBack className="h-4 w-4" />
               </button>
               <button
                 onClick={() => playLocal((localIndex + 1) % localTracks.length)}
-                className="inline-flex shrink-0 items-center justify-center rounded-full bg-white/10 p-2"
+                className="inline-flex shrink-0 items-center justify-center rounded-full bg-white/10 p-3"
                 aria-label="Siguiente canción"
               >
                 <IconSkipForward className="h-4 w-4" />
@@ -606,7 +606,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
           )}
           <button
             onClick={() => onExpandedChange?.(true)}
-            className="inline-flex shrink-0 items-center justify-center rounded-full bg-white/10 p-2.5"
+            className="inline-flex shrink-0 items-center justify-center rounded-full bg-white/10 p-3"
             aria-label="Expandir reproductor"
           >
             <IconChevronUp className="h-4 w-4" />
@@ -630,7 +630,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
             <h3 className="text-base font-bold">🎵 Música para entrenar</h3>
             <button
               onClick={() => onExpandedChange?.(false)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-night-100 px-3 py-1.5 text-xs font-bold text-teal-dark"
+              className="inline-flex shrink-0 items-center gap-1 min-h-11 rounded-full bg-base-200 px-3 py-1.5 text-xs font-bold text-base-content"
               aria-label="Recoger reproductor"
             >
               <IconChevronDown className="h-4 w-4" /> Recoger
@@ -657,7 +657,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
               <button
                 onClick={() => { if (localTracks.length > 1) playLocal((localIndex - 1 + localTracks.length) % localTracks.length) }}
                 disabled={localTracks.length < 2}
-                className="flex h-14 w-14 items-center justify-center rounded-full bg-sage-100 disabled:opacity-30"
+                className="flex h-14 w-14 items-center justify-center rounded-full bg-base-200 text-base-content disabled:opacity-30"
                 aria-label="Canción anterior"
               >
                 <IconSkipBack className="h-7 w-7" />
@@ -672,7 +672,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
               <button
                 onClick={() => { if (localTracks.length > 1) playLocal((localIndex + 1) % localTracks.length) }}
                 disabled={localTracks.length < 2}
-                className="flex h-14 w-14 items-center justify-center rounded-full bg-sage-100 disabled:opacity-30"
+                className="flex h-14 w-14 items-center justify-center rounded-full bg-base-200 text-base-content disabled:opacity-30"
                 aria-label="Siguiente canción"
               >
                 <IconSkipForward className="h-7 w-7" />
@@ -710,7 +710,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
             <PulsoBtn variant="teal" className="w-full" onClick={() => fileInputRef.current?.click()}>
               {nativeMusic ? '📂 …o elegir archivos a mano' : '📂 Elegir archivos de mi teléfono'}
             </PulsoBtn>
-            {customErr && <p className="rounded-xl bg-red-50 p-2 text-sm text-red-700">{customErr}</p>}
+            {customErr && <p className="rounded-xl bg-error/15 p-2 text-sm font-semibold text-base-content">{customErr}</p>}
 
             {localTracks.length > 0 && (
               <div className="space-y-1">

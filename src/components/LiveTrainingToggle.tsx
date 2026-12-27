@@ -63,19 +63,18 @@ export default function LiveTrainingToggle({
   }, [profileId])
 
   return (
-    <label className="flex items-start gap-2 text-sm font-semibold text-slate-700">
+    <label className="flex min-h-[48px] cursor-pointer items-center gap-3 rounded-[20px] border-[1.5px] border-base-300 bg-base-200 px-4 py-1.5">
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-bold leading-tight text-base-content">Que se me vea entrenando ahora</span>
+        <span className="pulso-text-soft block text-xs leading-tight">Tu comunidad te ve en el mapa mientras grabas; se apaga al terminar.</span>
+      </span>
       <input
         type="checkbox"
-        className="mt-0.5"
+        className="pulso-live-toggle shrink-0"
         checked={optIn}
         onChange={(e) => toggle(e.target.checked)}
+        aria-label="Que se me vea entrenando ahora"
       />
-      <span>
-        📍 Que se me vea entrenando ahora
-        <span className="block text-xs font-normal text-slate-500">
-          Solo se ve mientras grabas con GPS y se apaga al terminar. Sin esto, nadie ve tu ubicación en vivo.
-        </span>
-      </span>
     </label>
   )
 }

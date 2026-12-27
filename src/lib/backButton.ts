@@ -17,11 +17,12 @@
 //      incl. sistema, cierra antes que el mapa; p. ej. un invitado
 //      pulsa «Me apunto» desde el mapa inmersivo y atrás cierra
 //      primero la hoja).
-//   5. Mapa inmersivo abierto → se cierra (se queda en Comunidad
-//      o en la lista de Rutas).
+//   5. Mapa inmersivo abierto → se cierra (se queda en Sesiones
+//      o en la lista de Rutas de Explorar).
 //   6. Modal de actualización del APK → se descarta ("Después").
 //   7. Sub-vista abierta → se cierra: panel de Administración,
-//      detalle/publicar de Entrenar.
+//      detalle/publicar de Entrenar, sub-vista de Más (vuelve a
+//      su menú, diseño 5 pestañas).
 //   8. Pestaña distinta de Inicio → vuelve a Inicio.
 //   9. Ya en Inicio sin nada abierto → sale de la app.
 //
@@ -47,7 +48,7 @@
 //   existe en web: App.tsx lo llama solo en Android.
 import { App } from '@capacitor/app'
 
-type BackTab = 'inicio' | 'comunidad' | 'explorar' | 'perfil' | 'entrenar'
+type BackTab = 'inicio' | 'sesiones' | 'entrenar' | 'retos' | 'mas'
 
 /** Foto del estado de navegación que el listener lee en cada pulsación. */
 export interface BackNavState {
@@ -68,6 +69,9 @@ export interface BackNavState {
   updateOpen: boolean
   /** Vista del Perfil: 'admin' es el panel de Administración. */
   perfilView: 'perfil' | 'admin'
+  /** Sub-vista de Más abierta (Comunidad/Explorar/Perfil): atrás
+   *  vuelve al menú de Más, no a Inicio (diseño 5 pestañas). */
+  masSubviewOpen: boolean
   /** Detalle de entrenamiento o tarjeta de publicar abiertos en
    *  Entrenar (avisa Train). */
   trainSubviewOpen: boolean
@@ -93,6 +97,8 @@ export type BackAction =
   | { type: 'close-tutorial' }
   | { type: 'close-permissions' }
   | { type: 'close-admin' }
+  /** Cerrar la sub-vista de Más y volver a su menú. */
+  | { type: 'close-mas-subview' }
   /** Cerrar el detalle de un entrenamiento o la tarjeta de publicar
    *  en Entrenar SIN remontar ni salir: App llama al cierre que
    *  Train expone y Luis se queda en Entrenar (el borrador del
@@ -117,8 +123,8 @@ export type BackAction =
  *  hoja abierta —chat, perfil, sistema— cierra antes que el mapa;
  *  el update queda después del mapa. Las sub-pestañas de Comunidad
  *  (Sesiones / Publicaciones / Buscar) y Explorar (Rutas / Negocios
- *  / Coaches) NO son navegación apilada: no aparecen aquí, atrás va
- *  directo a Inicio. */
+ *  / Coaches) NO son navegación apilada: no aparecen aquí; atrás
+ *  desde una sub-vista de Más vuelve a su menú. */
 export function decideBackAction(s: BackNavState): BackAction {
   if (s.musicExpanded) return { type: 'collapse-music' }
   if (s.sessionChatOpen) return { type: 'close-session-chat' }
@@ -130,6 +136,7 @@ export function decideBackAction(s: BackNavState): BackAction {
   if (s.updateOpen) return { type: 'dismiss-update' }
   if (s.perfilView === 'admin') return { type: 'close-admin' }
   if (s.trainSubviewOpen) return { type: 'close-train-subview' }
+  if (s.tab === 'mas' && s.masSubviewOpen) return { type: 'close-mas-subview' }
   if (s.tab === 'entrenar') return { type: 'leave-train', gpsWasActive: s.gpsActive }
   if (s.tab !== 'inicio') return { type: 'go-home' }
   return { type: 'exit' }

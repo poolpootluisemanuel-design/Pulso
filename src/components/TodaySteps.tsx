@@ -50,9 +50,9 @@ export default function TodaySteps() {
       <div className="flex items-center gap-4">
         <div className="relative h-16 w-16 shrink-0">
           <svg viewBox="0 0 64 64" className="h-16 w-16 -rotate-90">
-            <circle cx="32" cy="32" r="26" fill="none" stroke="#F2DCC6" strokeWidth="7" />
+            <circle cx="32" cy="32" r="26" fill="none" stroke="var(--pulso-border)" strokeWidth="7" />
             <circle
-              cx="32" cy="32" r="26" fill="none" stroke="#D14D72" strokeWidth="7" strokeLinecap="round"
+              cx="32" cy="32" r="26" fill="none" stroke="var(--pulso-primary)" strokeWidth="7" strokeLinecap="round"
               strokeDasharray={`${dash} ${C}`}
             />
           </svg>

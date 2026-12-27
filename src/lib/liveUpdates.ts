@@ -21,7 +21,7 @@ export const LIVE_UPDATES_ENDPOINT = 'https://updates.mercaislamx.com'
 /** Canal inicial: solo el teléfono de Luis. */
 export const LIVE_UPDATES_CHANNEL = 'pruebas'
 /** Primera versión web: la que trae el APK. El servidor la trata como base. */
-export const LIVE_UPDATES_BASE_VERSION = '1.0.0'
+export const LIVE_UPDATES_BASE_VERSION = '1.0.30'
 /** La verificación no debe frenar la app: si el servidor no contesta rápido, se omite. */
 const CHECK_TIMEOUT_MS = 8000
 

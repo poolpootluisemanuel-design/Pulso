@@ -3,17 +3,20 @@ import type { CapacitorConfig } from '@capacitor/cli';
 // PULSO nativa (Capacitor 8): la misma web (dist) empaquetada como app
 // Android (com.pulso.app). La web sigue desplegándose en Vercel igual:
 // Capacitor solo lee dist, no cambia el build web.
-// - backgroundColor: marfil PULSO mientras carga la app (paleta
-//   cálida 2026-11-18; antes azul noche, que hacía un flash oscuro
-//   al abrir porque la app ya es marfil).
+// - backgroundColor: ciruela PULSO mientras carga la app, igual que
+//   splash y barras nativas: marco neutro digno en claro y oscuro,
+//   sin destello marfil al abrir en tema oscuro.
 // - El permiso de ubicación se pide en tiempo de ejecución; el de
 //   segundo plano se declara en android/app/src/main/AndroidManifest.xml.
 const config: CapacitorConfig = {
   appId: 'com.pulso.app',
   appName: 'PULSO',
   webDir: 'dist',
-  backgroundColor: '#FFF9F0',
+  backgroundColor: '#1E141D',
   plugins: {
+    // Arranque sobre splash ciruela: contenido claro hasta que la
+    // web aplica el tema guardado (src/lib/theme.ts).
+    SystemBars: { style: 'DARK' },
     // Live Updates (Capgo, Fase 1) — autoalojado, modo manual:
     // la app no descarga ni aplica nada por su cuenta; el código
     // verifica después de cargar la pantalla principal (ver
@@ -39,7 +42,7 @@ const config: CapacitorConfig = {
       channelUrl: 'https://updates.mercaislamx.com/api/channel.php',
       statsUrl: '',
       defaultChannel: 'pruebas',
-      version: '1.0.0',
+      version: '1.0.30',
       publicKey: `-----BEGIN RSA PUBLIC KEY-----
 MIIBCgKCAQEAwlg0B/PfgqRN4m+/KUtsntma4j8cjQQc7hrMA532EoB91TtSBGnw
 W04zCglfYa/s5QhTxpSKkgvWHgcmgUJRP/HUr44ed8pcm34aG1DyJ+En7c+PpSPa

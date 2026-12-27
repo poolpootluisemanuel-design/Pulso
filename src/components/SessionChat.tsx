@@ -16,22 +16,17 @@ function formatHour(iso: string): string {
 
 export default function SessionChat({
   sessionId,
-  sessionTitle,
   profileId,
   profileName,
   isParticipant,
   isAdmin = false,
-  onClose,
 }: {
   sessionId: string
-  sessionTitle: string
   profileId: string
   profileName: string
   isParticipant: boolean
   /** El admin también puede borrar mensajes de otros (moderación). */
   isAdmin?: boolean
-  /** Cerrar la hoja del chat. */
-  onClose?: () => void
 }) {
   const [messages, setMessages] = useState<SessionMessage[]>([])
   const [draft, setDraft] = useState('')
@@ -103,22 +98,13 @@ export default function SessionChat({
 
   return (
     <div className="overflow-hidden rounded-3xl border border-base-300 bg-base-100 shadow-md">
-      {/* Cabecera azul noche PULSO */}
-      <div className="flex items-start justify-between gap-2 bg-night px-4 py-3">
-        <div className="min-w-0">
-          <p className="font-bold text-white">💬 Chat de la sesión</p>
-          <p className="truncate text-xs text-white/70">{sessionTitle}</p>
-        </div>
-        {onClose && (
-          <button type="button" onClick={onClose} aria-label="Cerrar chat" className="shrink-0 rounded-full bg-white/15 px-3 py-1 text-sm font-bold text-white">
-            ✕
-          </button>
-        )}
-      </div>
+      {/* Sin cabecera propia (corrección ronda 1 etapa 3): la hoja
+          de SessionsTab ya trae título y ✕ Cerrar; antes había
+          doble cabecera y doble cierre. */}
 
       {/* Lista de mensajes */}
       <div className="max-h-80 space-y-2 overflow-y-auto bg-base-200 p-3">
-        {loading && <p className="py-6 text-center text-sm text-base-content/60">Cargando mensajes…</p>}
+        {loading && <p className="py-6 text-center text-sm pulso-text-soft">Cargando mensajes…</p>}
         {!loading && messages.length === 0 && (
           <Empty text="Aún no hay mensajes en esta sesión. ¡Sé el primero en saludar! 👋" />
         )}
@@ -127,29 +113,26 @@ export default function SessionChat({
           const canDelete = mine || isAdmin
           return (
             <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
-              <div className={`max-w-[85%] rounded-2xl px-3 py-2 ${mine ? 'rounded-br-sm bg-pulso text-night' : 'rounded-bl-sm border border-base-300 bg-base-100 text-base-content shadow-sm'}`}>
-                {/* Fase 5 (6c, auditor Fase 3): nombres de autor a
-                    text-base-content (6,78:1 propia / 12,37:1 ajena);
-                    hora y «Borrar» a text-night con opacidad ≥90%
-                    (5,23:1 propia / 8,72:1 ajena). Antes: text-primary
-                    2,94:1, text-night/70 3,45:1, text-night/60 2,81:1
-                    y text-base-content/50 2,84:1 — todos bajo AA. */}
-                <p className="text-xs font-bold text-base-content">
+              <div className={`max-w-[85%] rounded-2xl px-3 py-2 ${mine ? 'rounded-br-sm bg-primary text-primary-content' : 'rounded-bl-sm border border-base-300 bg-base-100 text-base-content shadow-sm'}`}>
+                {/* Etapa 3: burbuja propia bg-primary con texto
+                    primary-content (AA en ambos temas); ajena
+                    base-100/base-content y hora pulso-text-soft. */}
+                <p className={`text-xs font-bold ${mine ? 'text-primary-content' : 'text-base-content'}`}>
                   {mine ? 'Tú' : m.author_name}
                 </p>
                 <p className="whitespace-pre-wrap break-words text-sm">{m.text}</p>
-                <p className="text-right text-[11px] text-night/90">
+                <p className={`text-right text-[11px] font-semibold ${mine ? 'text-primary-content' : 'pulso-text-soft'}`}>
                   {formatHour(m.created_at)}
                 </p>
                 {canDelete && (
                   <p className="mt-1 text-right">
                     {confirmDeleteId === m.id ? (
                       <span className="flex justify-end gap-2">
-                        <button type="button" className="text-[11px] font-bold text-error underline" onClick={() => void removeMessage(m.id)}>Sí, borrar</button>
-                        <button type="button" className="text-[11px] text-night/90 underline" onClick={() => setConfirmDeleteId(null)}>Cancelar</button>
+                        <button type="button" className={`min-h-11 px-2 text-xs font-black underline ${mine ? 'text-primary-content' : 'text-error'}`} onClick={() => void removeMessage(m.id)}>Sí, borrar</button>
+                        <button type="button" className="min-h-11 px-2 text-xs font-semibold underline" onClick={() => setConfirmDeleteId(null)}>Cancelar</button>
                       </span>
                     ) : (
-                      <button type="button" className="text-[11px] text-night/90 underline" onClick={() => setConfirmDeleteId(m.id)}>
+                      <button type="button" className="min-h-11 px-2 text-xs font-semibold underline" onClick={() => setConfirmDeleteId(m.id)}>
                         Borrar
                       </button>
                     )}
@@ -175,7 +158,7 @@ export default function SessionChat({
             maxLength={500}
             aria-label="Mensaje del chat de la sesión"
           />
-          <PulsoBtn type="submit" variant="coral" disabled={sending || !draft.trim()}>
+          <PulsoBtn type="submit" variant="coral" className="min-h-11 shrink-0" disabled={sending || !draft.trim()}>
             {sending ? '…' : 'Enviar'}
           </PulsoBtn>
         </form>

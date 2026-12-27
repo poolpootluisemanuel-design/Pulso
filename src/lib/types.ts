@@ -91,6 +91,15 @@ export interface Challenge {
   business_id?: string
 }
 
+export interface PersonalChallenge {
+  id: string
+  profile_id: string
+  target_km: number
+  days: number
+  start_date: string // YYYY-MM-DD (fecha local al crear)
+  created_at: string
+}
+
 export type CoachGoal = 'resistencia' | 'fuerza' | 'tecnica' | 'constancia' | 'bajar_peso'
 
 export const COACH_GOALS: { id: CoachGoal; label: string }[] = [
@@ -132,6 +141,12 @@ export interface Post {
   profile_id: string
   author_name: string
   text: string
+  created_at: string
+}
+
+export interface PostPulso {
+  post_id: string
+  profile_id: string
   created_at: string
 }
 

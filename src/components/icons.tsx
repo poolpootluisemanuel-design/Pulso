@@ -62,6 +62,46 @@ export function IconUser(props: IconProps) {
   )
 }
 
+export function IconCalendar(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="3" y="4" width="18" height="18" rx="2" />
+      <line x1="16" y1="2" x2="16" y2="6" />
+      <line x1="8" y1="2" x2="8" y2="6" />
+      <line x1="3" y1="10" x2="21" y2="10" />
+    </Svg>
+  )
+}
+
+export function IconTarget(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="10" />
+      <circle cx="12" cy="12" r="6" />
+      <circle cx="12" cy="12" r="2" />
+    </Svg>
+  )
+}
+
+export function IconTrophy(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="8" r="6" />
+      <polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88" />
+    </Svg>
+  )
+}
+
+export function IconDots(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="5" cy="12" r="1" />
+      <circle cx="12" cy="12" r="1" />
+      <circle cx="19" cy="12" r="1" />
+    </Svg>
+  )
+}
+
 export function IconPlay(props: IconProps) {
   return (
     <Svg {...props}>
@@ -127,6 +167,45 @@ export function IconArrowDown(props: IconProps) {
     <Svg {...props}>
       <line x1="12" y1="5" x2="12" y2="19" />
       <polyline points="19 12 12 19 5 12" />
+    </Svg>
+  )
+}
+
+export function IconWalk(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="13" cy="4" r="1.8" />
+      <path d="M13 8l-2.5 3L8 16" />
+      <path d="M10.5 11l3 2 1 4" />
+      <path d="M8 16l-2 5" />
+      <path d="M14.5 17l2.5 3" />
+      <path d="M13 8l3 2 2.5.5" />
+    </Svg>
+  )
+}
+
+export function IconRun(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="15" cy="4" r="1.8" />
+      <path d="M14 8l-3.5 2.5L8 15" />
+      <path d="M10.5 10.5L14 13l3.5.5" />
+      <path d="M8 15l-3.5 2L3 21" />
+      <path d="M14 13l1 4.5L18 21" />
+      <path d="M14 8l3.5 1.5L20 8" />
+    </Svg>
+  )
+}
+
+export function IconBike(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="5.5" cy="17" r="3.5" />
+      <circle cx="18.5" cy="17" r="3.5" />
+      <path d="M5.5 17L9 10h6l3.5 7" />
+      <path d="M9 10L7.5 6H5" />
+      <path d="M15 10l-1.5-4H16" />
+      <path d="M9 10l3 7" />
     </Svg>
   )
 }

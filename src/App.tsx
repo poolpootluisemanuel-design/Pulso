@@ -23,8 +23,11 @@ import type { SessionsBackHandle } from './components/SessionsTab'
 import type { RoutesBackHandle } from './components/RoutesTab'
 import AdminPanel from './components/AdminPanel'
 import Businesses from './components/Businesses'
-import { AlertBanner, Avatar, PulsoBtn, PulsoCard, Segmented } from './components/ui'
-import { IconCompass, IconHome, IconUser, IconUsers } from './components/icons'
+import { AlertBanner, Avatar, PulsoBtn, PulsoCard, Segmented, ThemeToggle } from './components/ui'
+import { applyThemeChrome, initialDarkTheme } from './lib/theme'
+import { haptic } from './lib/haptics'
+import { IconCalendar, IconCompass, IconDots, IconHome, IconPlay, IconTarget, IconTrophy, IconUser, IconUsers } from './components/icons'
+import { CommunityFeed } from './components/Community'
 import UpdatePrompt from './components/UpdatePrompt'
 import GuestGate from './components/GuestGate'
 import { enterGuestMode, exitGuestMode, isGuestMode, GUEST_PROFILE } from './lib/guest'
@@ -35,19 +38,43 @@ import type { AuthUser, Business, Challenge, Post, Profile, SessionItem, Workout
 import type { RecommendedRoute } from './lib/routes'
 import { detectZone } from './lib/utils'
 
-// Navegación principal: 4 destinos. 'entrenar' sigue existiendo
-// como estado interno (Entrenar se mantiene montado y se abre desde
-// el botón destacado de Inicio), pero NO es una pestaña visible.
-type Tab = 'inicio' | 'comunidad' | 'explorar' | 'perfil' | 'entrenar'
+// Navegación principal (diseño 5 pestañas aprobado 2026-12-19,
+// spec-diseno-5-pestanas.md): Inicio · Sesiones · Entrenar al
+// centro (botón rosa grande) · Retos · Más. Comunidad, Explorar
+// y Perfil viven dentro de Más. Entrenar se sigue manteniendo
+// montado siempre para no cortar GPS ni música.
+type Tab = 'inicio' | 'sesiones' | 'entrenar' | 'retos' | 'mas'
 
-const NAV_TABS: { id: Exclude<Tab, 'entrenar'>; label: string; icon: ComponentType<{ className?: string }> }[] = [
+const NAV_TABS: { id: Tab; label: string; icon: ComponentType<{ className?: string }> }[] = [
   { id: 'inicio', label: 'Inicio', icon: IconHome },
-  { id: 'comunidad', label: 'Comunidad', icon: IconUsers },
-  { id: 'explorar', label: 'Explorar', icon: IconCompass },
-  { id: 'perfil', label: 'Perfil', icon: IconUser },
+  { id: 'sesiones', label: 'Sesiones', icon: IconCalendar },
+  { id: 'entrenar', label: 'Entrenar', icon: IconTarget },
+  { id: 'retos', label: 'Retos', icon: IconTrophy },
+  { id: 'mas', label: 'Más', icon: IconDots },
 ]
 
 export default function App() {
+  // Etapa 0: tema global único. Inicial = elección guardada o, si
+  // Luis nunca eligió, el sistema en cada arranque. Solo se
+  // persiste al alternar el interruptor (o al migrar la elección
+  // vieja de Entrenar); montar la app no congela el tema.
+  const [dark, setDark] = useState(initialDarkTheme)
+  useEffect(() => {
+    applyThemeChrome(dark)
+  }, [dark])
+  useEffect(() => {
+    try {
+      if (!localStorage.getItem('pulso_theme')) {
+        const legacy = localStorage.getItem('pulso_entrenar_theme')
+        if (legacy) localStorage.setItem('pulso_theme', legacy === 'dark' ? 'dark' : 'light')
+      }
+    } catch { /* noop */ }
+  }, [])
+  const toggleTheme = () => setDark((v) => {
+    try { localStorage.setItem('pulso_theme', !v ? 'dark' : 'light') } catch { /* noop */ }
+    return !v
+  })
+  const themeName = dark ? 'pulso-dark' : 'pulso'
   const [user, setUser] = useState<AuthUser | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
   // Modo invitado: ver la app sin cuenta (vista previa). El invitado
@@ -135,24 +162,36 @@ export default function App() {
   // z-40. El encabezado y la navegación no se tocan: el contenedor
   // inmersivo es fixed y los tapa solo mientras está abierto.
   const [mapImmersive, setMapImmersive] = useState(false)
-  // B5: el dock real (#pulso-music) mide MÁS que los 64 px fijos de
-  // --pulso-music-h (mini-barra + barrita GPS + hoja expandida), así
-  // que el contenido quedaba tapado detrás. Se mide su altura real al
-  // montar, al cambiar de tamaño y cuando cambia lo que contiene
-  // (expandir/colapsar música, barrita GPS, pestaña, mapa inmersivo)
-  // y se escribe en la variable; 64 px queda solo como respaldo
-  // inicial en index.css. Los usos ya existentes (.pulso-main,
+  // B5 + pulido 1.0.19: el dock real (#pulso-music) mide ~88 px
+  // (mini-barra con SeekBar, más la barrita GPS si graba), así que
+  // el contenido quedaba tapado detrás con la reserva vieja. Se
+  // mide su altura real al montar, al cambiar de tamaño y cuando
+  // cambia lo que contiene (barrita GPS, pestaña, mapa inmersivo)
+  // y se escribe en --pulso-music-h; 88 px queda como respaldo
+  // inicial en index.css. Con la hoja expandida NO se mide (ver
+  // apply). Los usos existentes (.pulso-main,
   // .pulso-map-immersive) se benefician solos.
   useEffect(() => {
     const el = document.getElementById('pulso-music')
     if (!el) return
     const apply = () => {
-      document.documentElement.style.setProperty('--pulso-music-h', `${el.offsetHeight}px`)
+      // Con la hoja expandida el dock mide casi toda la pantalla:
+      // no medir (tester 1.0.19) o --pulso-music-h explotaría y el
+      // mapa inmersivo colapsaría. Se conserva la última altura de
+      // mini-barra; al recoger, el efecto re-mide solo.
+      if (musicExpanded) return
+      // Altura real renderizada (pulido 1.0.19): rect, no solo
+      // offsetHeight, y nunca menos que la mini-barra con SeekBar.
+      const h = Math.max(el.getBoundingClientRect().height, el.offsetHeight)
+      if (h > 0) document.documentElement.style.setProperty('--pulso-music-h', `${Math.ceil(h)}px`)
     }
     apply()
     const raf = requestAnimationFrame(apply)
     const ro = new ResizeObserver(apply)
     ro.observe(el)
+    // El hijo (mini-barra u hoja) cambia de altura sin que el
+    // contenedor fijo siempre avise: observarlo también.
+    if (el.firstElementChild) ro.observe(el.firstElementChild)
     window.addEventListener('resize', apply)
     return () => {
       cancelAnimationFrame(raf)
@@ -160,21 +199,33 @@ export default function App() {
       window.removeEventListener('resize', apply)
     }
   }, [musicExpanded, activity.gps?.active, tab, mapImmersive])
-  // Sub-vistas dentro de cada pestaña (sin crear más pestañas):
-  // Comunidad: sesiones (principal) y buscar — Fase 2, D3: el feed
-  // vive en Inicio y la sub-vista «Publicaciones» desaparece.
-  // Explorar: rutas con mapa (principal), negocios y coaches.
-  // Perfil: perfil o administración (solo admin). Al entrar a una
-  // pestaña se vuelve a su vista principal, como antes hacía Más
-  // con su menú.
-  const [comunidadView, setComunidadView] = useState<'sesiones' | 'buscar'>('sesiones')
+  // Sub-vistas dentro de Más (diseño 5 pestañas): menú principal
+  // y, desde ahí, Comunidad (publicaciones/buscar), Explorar
+  // (rutas/negocios/coaches) y Perfil (perfil/admin). Al tocar la
+  // pestaña Más se vuelve a su menú; atrás desde una sub-vista
+  // también (close-mas-subview). El feed sigue además en Inicio.
+  const [masView, setMasView] = useState<'menu' | 'comunidad' | 'explorar' | 'perfil'>('menu')
+  const [comunidadView, setComunidadView] = useState<'publicaciones' | 'buscar'>('publicaciones')
   const [explorarView, setExplorarView] = useState<'rutas' | 'negocios' | 'coaches'>('rutas')
   const [perfilView, setPerfilView] = useState<'perfil' | 'admin'>('perfil')
   function goTab(t: Tab) {
-    if (t === 'comunidad') setComunidadView('sesiones')
-    if (t === 'explorar') setExplorarView('rutas')
-    if (t === 'perfil') setPerfilView('perfil')
+    if (t !== tab) haptic(10)
+    if (t === 'mas') {
+      setMasView('menu')
+      setComunidadView('publicaciones')
+      setExplorarView('rutas')
+      setPerfilView('perfil')
+    }
     setTab(t)
+  }
+  // Destinos directos dentro de Más (avatar del encabezado,
+  // «Registrar manual», dibujar ruta desde Entrenar).
+  function goMas(view: 'comunidad' | 'explorar' | 'perfil') {
+    setMasView(view)
+    if (view === 'comunidad') setComunidadView('publicaciones')
+    if (view === 'explorar') setExplorarView('rutas')
+    if (view === 'perfil') setPerfilView('perfil')
+    setTab('mas')
   }
   // Botón atrás nativo de Android (T3, spec §2.B): un solo listener
   // de Capacitor App, solo en nativo, con el orden de
@@ -186,7 +237,8 @@ export default function App() {
   // setters estables, así que el registro no se repite.
   // En la web no se registra nada: el atrás del navegador no cambia.
   const goHome = useCallback(() => {
-    setComunidadView('sesiones')
+    setMasView('menu')
+    setComunidadView('publicaciones')
     setExplorarView('rutas')
     setPerfilView('perfil')
     setTab('inicio')
@@ -237,6 +289,12 @@ export default function App() {
       case 'close-admin':
         setPerfilView('perfil')
         break
+      case 'close-mas-subview':
+        // Atrás desde Comunidad/Explorar/Perfil vuelve al menú de
+        // Más, sin desmontar Entrenar ni la música.
+        setMasView('menu')
+        setPerfilView('perfil')
+        break
       case 'close-train-subview':
         // Cierra detalle/publicar sin remontar ni salir: Luis se
         // queda en Entrenar con su borrador y su hoja intactos.
@@ -279,14 +337,14 @@ export default function App() {
   const navRef = useRef<BackNavState>({
     musicExpanded: false, mapImmersive: false, updateOpen: false,
     guestGate: false, showTutorial: false, showPermissions: false,
-    perfilView: 'perfil', trainSubviewOpen: false,
+    perfilView: 'perfil', masSubviewOpen: false, trainSubviewOpen: false,
     searchProfileOpen: false, sessionChatOpen: false,
     tab: 'inicio', gpsActive: false,
   })
   useEffect(() => {
     navRef.current = {
       musicExpanded, mapImmersive, guestGate, showTutorial,
-      showPermissions, perfilView, tab,
+      showPermissions, perfilView, masSubviewOpen: masView !== 'menu', tab,
       // El modal está abierto si hay versión y no se descartó. Las
       // sub-vistas las avisan los hijos por sus refs (sus efectos
       // corren antes que este, así que el valor está al día).
@@ -532,7 +590,7 @@ export default function App() {
 
   if (loading) {
     return (
-      <div data-theme="pulso" className="flex min-h-dvh items-center justify-center bg-base-100">
+      <div data-theme={themeName} className="flex min-h-dvh items-center justify-center bg-base-100">
         <div className="text-center">
           <Logo size={72} withWordmark />
           <p className="mt-3 text-lg font-black text-base-content">Cargando PULSO…</p>
@@ -546,7 +604,7 @@ export default function App() {
   // solo lectura GUEST_PROFILE); sin usuario y sin invitado, acceso.
   if (!profile) {
     return (
-      <div data-theme="pulso" className="min-h-dvh bg-base-100 font-sans text-base-content">
+      <div data-theme={themeName} className="min-h-dvh bg-base-100 font-sans text-base-content">
         {updateBanner}
         <Auth onDone={() => { setLoading(true); loadAll() }} onGuest={goGuest} initialView={authView} />
       </div>
@@ -554,20 +612,17 @@ export default function App() {
   }
   if (!user && !guest) {
     return (
-      <div data-theme="pulso" className="min-h-dvh bg-base-100 font-sans text-base-content">
+      <div data-theme={themeName} className="min-h-dvh bg-base-100 font-sans text-base-content">
         {updateBanner}
         <Auth onDone={() => { setLoading(true); loadAll() }} onGuest={goGuest} initialView={authView} />
       </div>
     )
   }
 
-  // Fase 1: data-theme="pulso" en la raíz (D1 marfil en toda la app).
-  // GUARDA ANTI-FUGA: el interruptor Claro/Oscuro sigue actuando SOLO
-  // sobre el contenedor de Train (su propio data-theme), nunca sobre
-  // esta raíz ni sobre document: si tocara la raíz, el oscuro se
-  // fugaría a toda la app (mismo patrón del bug T2.2).
+  // Etapa 0: tema global en la raíz; claro y oscuro visten
+  // cabecera, pestañas, dock, hojas y todas las pantallas.
   return (
-    <div data-theme="pulso" className="min-h-dvh bg-base-100 font-sans text-base-content">
+    <div data-theme={themeName} className="min-h-dvh bg-base-100 font-sans text-base-content">
       {/* Encabezado claro (paleta cálida 2026-11-18): logo PULSO, avatar.
           Sin campana: el punto rojo era falso (se prendía con cualquier
           publicación, no con algo nuevo para ti). */}
@@ -582,17 +637,18 @@ export default function App() {
             <Logo size={36} />
             <div>
               <p className="text-lg font-black leading-none tracking-wide">PULSO</p>
-              <p className="text-[11px] text-base-content/60">Entrena con pulso · {profile.zone}</p>
+              <p className="pulso-text-soft text-[11px]">Entrena con pulso · {profile.zone}</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
             <span className="hidden rounded-full bg-base-200 px-2.5 py-1 text-[11px] font-bold text-base-content sm:block">
               {!online ? '● Sin internet' : guest ? '● Explorando' : mode === 'supabase' ? '● En línea' : '● Modo local'}
             </span>
+            <ThemeToggle dark={dark} onToggle={toggleTheme} />
             {guest ? (
               <PulsoBtn variant="coral" size="sm" onClick={goCreateAccount}>Crear cuenta</PulsoBtn>
             ) : (
-              <button onClick={() => goTab('perfil')} aria-label="Mi perfil" className="pulso-press rounded-full">
+              <button onClick={() => goMas('perfil')} aria-label="Mi perfil" className="pulso-press flex h-11 w-11 items-center justify-center rounded-full">
                 <Avatar name={profile.name} size={36} />
               </button>
             )}
@@ -638,40 +694,17 @@ export default function App() {
       <main className={`mx-auto max-w-2xl px-4 pt-4 ${activity.gps?.active ? 'pulso-main-gps' : 'pulso-main'}`}>
         {tab === 'inicio' && (
           <div className="pulso-tab-in space-y-4">
-            <Home profile={profile} sessions={sessions} workouts={workouts} posts={posts} onRefresh={loadAll} guest={guest} onNeedAccount={() => setGuestGate(true)} onGoSessions={() => goTab('comunidad')} onGoTrain={() => goTab('entrenar')} backButtonRef={feedBackRef} gpsActive={activity.gps?.active === true} />
-            <Challenges workouts={workouts} challenges={challenges} businesses={businesses} />
+            <Home profile={profile} sessions={sessions} workouts={workouts} posts={posts} onRefresh={loadAll} guest={guest} onNeedAccount={() => setGuestGate(true)} onGoSessions={() => goTab('sesiones')} onGoTrain={() => goTab('entrenar')} backButtonRef={feedBackRef} gpsActive={activity.gps?.active === true} />
           </div>
         )}
-        {tab === 'comunidad' && (
+        {tab === 'sesiones' && (
           <div className="pulso-tab-in">
-            <Segmented
-              className="mb-3"
-              value={comunidadView}
-              onChange={setComunidadView}
-              options={[
-                { id: 'sesiones', label: 'Sesiones' },
-                { id: 'buscar', label: 'Buscar' },
-              ]}
-            />
-            {comunidadView === 'sesiones' && <SessionsTab key={sessionsKey} profile={profile} sessions={sessions} onRefresh={loadAll} createSignal={createSignal} guest={guest} onNeedAccount={() => setGuestGate(true)} gpsActive={activity.gps?.active === true} onMapImmersiveChange={setMapImmersive} backButtonRef={sessionsBackRef} />}
-            {comunidadView === 'buscar' && <Search profiles={profiles} meId={user?.id ?? ''} posts={posts} backButtonRef={searchBackRef} gpsActive={activity.gps?.active === true} />}
+            <SessionsTab key={sessionsKey} profile={profile} sessions={sessions} onRefresh={loadAll} createSignal={createSignal} onCreateConsumed={() => setCreateSignal(0)} guest={guest} onNeedAccount={() => setGuestGate(true)} gpsActive={activity.gps?.active === true} onMapImmersiveChange={setMapImmersive} backButtonRef={sessionsBackRef} />
           </div>
         )}
-        {tab === 'explorar' && (
+        {tab === 'retos' && (
           <div className="pulso-tab-in">
-            <Segmented
-              className="mb-3"
-              value={explorarView}
-              onChange={setExplorarView}
-              options={[
-                { id: 'rutas', label: 'Rutas' },
-                { id: 'negocios', label: 'Negocios' },
-                { id: 'coaches', label: 'Coaches' },
-              ]}
-            />
-            {explorarView === 'rutas' && <RoutesTab profile={profile} posts={posts} onRefresh={loadAll} onRunRoute={(r) => { setGuideRoute(r); goTab('entrenar') }} onMapImmersiveChange={setMapImmersive} backButtonRef={routesBackRef} gpsActive={activity.gps?.active === true} />}
-            {explorarView === 'negocios' && <Businesses businesses={businesses} />}
-            {explorarView === 'coaches' && <CoachPanel profile={profile} onCreateSession={() => { setCreateSignal((n) => n + 1); goTab('comunidad') }} />}
+            <Challenges profile={profile} workouts={workouts} challenges={challenges} businesses={businesses} guest={guest} onNeedAccount={() => setGuestGate(true)} />
           </div>
         )}
         {/* Entrenar se mantiene montado SIEMPRE y solo se oculta con CSS:
@@ -680,14 +713,14 @@ export default function App() {
             y el reproductor siguen vivos en cualquier pestaña.
             En modo invitado NO se monta Entrenar: grabar con GPS
             necesita cuenta. Sale una tarjeta que lo explica y lleva
-            a crear cuenta (la música sigue en Más → Música). */}
+            a crear cuenta (la música sigue en Más → Música local). */}
         {guest ? (
           tab === 'entrenar' ? (
             <div className="space-y-4">
-              <h2 className="text-2xl font-black text-pulso-dark">Entrenar</h2>
+              <h2 className="text-2xl font-black text-base-content">Entrenar</h2>
               <PulsoCard className="p-5 text-center">
                 <p className="text-4xl">🏃</p>
-                <p className="mt-2 text-lg font-black text-night">Grabar con GPS necesita cuenta</p>
+                <p className="mt-2 text-lg font-black text-base-content">Grabar con GPS necesita cuenta</p>
                 <p className="mt-1 text-sm leading-relaxed text-base-content/70">
                   Para grabar tu ruta, guardar entrenamientos y contar pasos, crea tu cuenta gratis.
                   Mientras, puedes ver las sesiones y las rutas recomendadas sin cuenta.
@@ -696,7 +729,7 @@ export default function App() {
                   <PulsoBtn variant="coral" className="w-full" onClick={goCreateAccount}>
                     Crear mi cuenta gratis
                   </PulsoBtn>
-                  <button onClick={() => goTab('comunidad')} className="w-full py-2 text-sm font-bold text-base-content underline">
+                  <button onClick={() => goTab('sesiones')} className="w-full py-2 text-sm font-bold text-base-content underline">
                     Ver sesiones
                   </button>
                 </div>
@@ -705,32 +738,103 @@ export default function App() {
           ) : null
         ) : (
           <div className={`pulso-tab-in ${tab === 'entrenar' ? '' : 'hidden'}`}>
-            <Train key={trainKey} profile={profile} workouts={workouts} posts={posts} onRefresh={loadAll} onActivity={(a) => setActivity((prev) => ({ ...prev, gps: a.gps }))} guideRoute={guideRoute} onGuideDone={() => setGuideRoute(null)} backButtonRef={trainBackRef} onSavedGoHome={() => goTab('inicio')} onGoProfile={() => goTab('perfil')} />
+            <Train dark={dark} onToggleTheme={toggleTheme} key={trainKey} profile={profile} workouts={workouts} posts={posts} onRefresh={loadAll} onActivity={(a) => setActivity((prev) => ({ ...prev, gps: a.gps }))} guideRoute={guideRoute} onGuideDone={() => setGuideRoute(null)} backButtonRef={trainBackRef} onSavedGoHome={() => goTab('inicio')} onGoProfile={() => goMas('perfil')} onDrawRoute={() => goMas('explorar')} />
           </div>
         )}
-        {tab === 'perfil' && (
-          <div className="pulso-tab-in">
-            {perfilView === 'admin' && admin && user ? (
+        {tab === 'mas' && (
+          <div className="pulso-tab-in space-y-3">
+            {masView === 'menu' && (
               <>
-                <button onClick={() => setPerfilView('perfil')} className="mb-3 text-sm font-bold text-base-content">← Perfil</button>
-                <AdminPanel profiles={profiles} sessions={sessions} posts={posts} businesses={businesses} allWorkouts={allWorkouts} dbAdmin={profile.is_admin === true} onRefresh={loadAll} adminUser={user} adminProfile={profile} currentUserId={user.id} />
+                <h2 className="text-2xl font-black text-base-content">Más</h2>
+                {([
+                  { view: 'comunidad' as const, icon: IconUsers, title: 'Comunidad', sub: 'Publicaciones y buscar gente', bg: 'bg-primary/15' },
+                  { view: 'explorar' as const, icon: IconCompass, title: 'Explorar', sub: 'Rutas, negocios y coaches', bg: 'bg-success/20' },
+                  { view: 'perfil' as const, icon: IconUser, title: 'Perfil', sub: 'Tu cuenta, entrenamiento y ajustes', bg: 'bg-secondary/20' },
+                ]).map((m) => {
+                  const Icon = m.icon
+                  return (
+                    <button key={m.view} onClick={() => goMas(m.view)} className="pulso-press flex w-full items-center gap-3 rounded-[20px] border-[1.5px] border-base-300 bg-base-100 px-4 py-4 text-left shadow-sm">
+                      <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${m.bg} text-base-content`}><Icon className="h-6 w-6" /></span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-black text-base-content">{m.title}</span>
+                        <span className="block text-sm pulso-text-soft">{m.sub}</span>
+                      </span>
+                      <span className="text-2xl pulso-text-soft" aria-hidden="true">›</span>
+                    </button>
+                  )
+                })}
+                <button onClick={() => setMusicExpanded(true)} className="pulso-press flex w-full items-center gap-3 rounded-[20px] border-[1.5px] border-base-300 bg-base-100 px-4 py-4 text-left shadow-sm">
+                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-accent/25 text-base-content"><IconPlay className="h-6 w-6" /></span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-black text-base-content">Música local</span>
+                    <span className="block text-sm pulso-text-soft">Tus canciones del teléfono</span>
+                  </span>
+                  <span className="text-2xl pulso-text-soft" aria-hidden="true">›</span>
+                </button>
               </>
-            ) : !user ? (
-              <div className="space-y-4">
-                <h2 className="text-2xl font-black text-pulso-dark">Perfil</h2>
-                <PulsoCard className="p-5 text-center">
-                  <p className="text-4xl">👤</p>
-                  <p className="mt-2 text-lg font-black text-night">Tu perfil necesita cuenta</p>
-                  <p className="mt-1 text-sm leading-relaxed text-base-content/70">
-                    Crea tu cuenta gratis para ver tus datos, tus deportes y tus publicaciones.
-                  </p>
-                  <PulsoBtn variant="coral" className="mt-4 w-full" onClick={goCreateAccount}>
-                    Crear mi cuenta gratis
-                  </PulsoBtn>
-                </PulsoCard>
-              </div>
-            ) : (
-              <ProfileTab user={user} profile={profile} posts={posts} workouts={workouts} onRefresh={loadAll} onSignOut={() => { setUser(null); setProfile(null) }} onShowTutorial={() => setShowTutorial(true)} onShowPermissions={() => setShowPermissions(true)} onGoAdmin={() => setPerfilView('admin')} gpsActive={activity.gps?.active === true} backButtonRef={profileBackRef} onSavedGoHome={() => goTab('inicio')} />
+            )}
+            {masView === 'comunidad' && (
+              <>
+                <button onClick={() => setMasView('menu')} className="pulso-press flex min-h-11 items-center text-sm font-bold text-base-content">← Más</button>
+                <h2 className="text-2xl font-black text-base-content">Comunidad</h2>
+                <Segmented
+                  value={comunidadView}
+                  onChange={setComunidadView}
+                  options={[
+                    { id: 'publicaciones', label: 'Publicaciones' },
+                    { id: 'buscar', label: 'Buscar' },
+                  ]}
+                />
+                {comunidadView === 'publicaciones' && (
+                  <CommunityFeed profile={profile} posts={posts} workouts={workouts} onRefresh={loadAll} guest={guest} onNeedAccount={() => setGuestGate(true)} backButtonRef={feedBackRef} gpsActive={activity.gps?.active === true} />
+                )}
+                {comunidadView === 'buscar' && <Search profiles={profiles} meId={user?.id ?? ''} posts={posts} backButtonRef={searchBackRef} gpsActive={activity.gps?.active === true} />}
+              </>
+            )}
+            {masView === 'explorar' && (
+              <>
+                <button onClick={() => setMasView('menu')} className="pulso-press flex min-h-11 items-center text-sm font-bold text-base-content">← Más</button>
+                <h2 className="text-2xl font-black text-base-content">Explorar</h2>
+                <Segmented
+                  value={explorarView}
+                  onChange={setExplorarView}
+                  options={[
+                    { id: 'rutas', label: 'Rutas' },
+                    { id: 'negocios', label: 'Negocios' },
+                    { id: 'coaches', label: 'Coaches' },
+                  ]}
+                />
+                {explorarView === 'rutas' && <RoutesTab profile={profile} posts={posts} onRefresh={loadAll} onRunRoute={(r) => { setGuideRoute(r); goTab('entrenar') }} onMapImmersiveChange={setMapImmersive} backButtonRef={routesBackRef} gpsActive={activity.gps?.active === true} />}
+                {explorarView === 'negocios' && <Businesses businesses={businesses} />}
+                {explorarView === 'coaches' && <CoachPanel profile={profile} onCreateSession={() => { setCreateSignal((n) => n + 1); goTab('sesiones') }} />}
+              </>
+            )}
+            {masView === 'perfil' && (
+              <>
+                <button onClick={() => setMasView('menu')} className="pulso-press flex min-h-11 items-center text-sm font-bold text-base-content">← Más</button>
+                {perfilView === 'admin' && admin && user ? (
+                  <>
+                    <button onClick={() => setPerfilView('perfil')} className="pulso-press mb-3 flex min-h-11 items-center text-sm font-bold text-base-content">← Perfil</button>
+                    <AdminPanel profiles={profiles} sessions={sessions} posts={posts} businesses={businesses} allWorkouts={allWorkouts} dbAdmin={profile.is_admin === true} onRefresh={loadAll} adminUser={user} adminProfile={profile} currentUserId={user.id} />
+                  </>
+                ) : !user ? (
+                  <div className="space-y-4">
+                    <h2 className="text-2xl font-black text-base-content">Perfil</h2>
+                    <PulsoCard className="p-5 text-center">
+                      <p className="text-4xl">👤</p>
+                      <p className="mt-2 text-lg font-black text-base-content">Tu perfil necesita cuenta</p>
+                      <p className="mt-1 text-sm leading-relaxed pulso-text-soft">
+                        Crea tu cuenta gratis para ver tus datos, tus deportes y tus publicaciones.
+                      </p>
+                      <PulsoBtn variant="coral" className="mt-4 w-full" onClick={goCreateAccount}>
+                        Crear mi cuenta gratis
+                      </PulsoBtn>
+                    </PulsoCard>
+                  </div>
+                ) : (
+                  <ProfileTab user={user} profile={profile} posts={posts} workouts={workouts} onRefresh={loadAll} onSignOut={() => { setUser(null); setProfile(null) }} onShowTutorial={() => setShowTutorial(true)} onShowPermissions={() => setShowPermissions(true)} onGoAdmin={() => setPerfilView('admin')} gpsActive={activity.gps?.active === true} backButtonRef={profileBackRef} onSavedGoHome={() => goTab('inicio')} />
+                )}
+              </>
             )}
           </div>
         )}
@@ -758,7 +862,7 @@ export default function App() {
         {tab !== 'entrenar' && activity.gps?.active && !musicExpanded && (
           <button
             onClick={() => goTab('entrenar')}
-            className="mb-2 flex h-11 w-full items-center justify-between gap-2 rounded-full bg-night px-4 text-sm font-bold text-white shadow-xl shadow-night/40"
+            className="mb-2 flex h-11 w-full items-center justify-between gap-2 rounded-full bg-neutral px-4 text-sm font-bold text-neutral-content shadow-xl"
           >
             <span className="flex items-center gap-1.5">
               <span className="h-2 w-2 animate-pulse rounded-full bg-pulso" />
@@ -776,37 +880,49 @@ export default function App() {
         />
       </div>
 
-      {/* Botón flotante para crear sesión: SOLO en Comunidad →
+      {/* Botón flotante para crear sesión: SOLO en la pestaña
           Sesiones (antes salía en todas las pestañas y nadie sabía
           qué creaba el "+"). Con etiqueta "Crear" y texto oscuro
-          sobre rosa. Se esconde en Entrenar, cuando la hoja de música
-          está expandida y en modo invitado (crear sesión necesita
-          cuenta). */}
-      {tab === 'comunidad' && comunidadView === 'sesiones' && !musicExpanded && !guest && !mapImmersive && (
+          sobre rosa. Es el único +Crear de la lista (pulido 1.0.19:
+          el del encabezado de Sesiones se quitó, se veían dos). Se
+          esconde cuando la hoja de música está expandida y en el
+          mapa inmersivo (ahí la pastilla trae el suyo). En invitado
+          también sale y pide cuenta. Etapa 4: con la lista vacía no
+          sale, para no duplicar el «+ Crear sesión» de la tarjeta
+          vacía (captura 1.0.27: se veían dos +Crear). */}
+      {tab === 'sesiones' && sessions.length > 0 && !musicExpanded && !mapImmersive && (
         <button onClick={() => setCreateSignal((n) => n + 1)} aria-label="Crear sesión"
           className={`pulso-fab pulso-press fixed right-4 z-20 flex h-14 items-center gap-1 rounded-full bg-pulso px-5 text-base font-black text-night shadow-xl shadow-pulso/40 ${activity.gps?.active ? 'pulso-fab-gps' : ''}`}>
           <span className="text-2xl leading-none">+</span> Crear
         </button>
       )}
 
-      <nav className="pulso-nav fixed bottom-0 left-0 right-0 border-t border-base-300 bg-base-100 shadow-[0_-4px_20px_rgba(10,27,46,0.08)]">
+      <nav className="pulso-nav fixed bottom-0 left-0 right-0 border-t border-base-300 bg-base-100 pulso-card-shadow">
         <div className="mx-auto flex h-full max-w-2xl">
           {NAV_TABS.map((t) => {
             const Icon = t.icon
-            // Fase 5 (6f): la etiqueta activa pasa a
-            // text-base-content (12,37:1 sobre marfil). El 4,0:1 de
-            // text-pulso-dark que dejó la Fase 1 (N1) no llega al
-            // 4,5:1 de texto normal; `primary` sigue solo para el
-            // indicador (text-primary era 2,94:1).
+            // Entrenar al centro: botón rosa grande (maqueta
+            // aprobada). Va dentro de la barra, sin sobresalir:
+            // encima vive el dock de música y lo taparía.
+            if (t.id === 'entrenar') {
+              return (
+                <button key={t.id} onClick={() => goTab(t.id)} aria-label="Entrenar"
+                  className="pulso-press flex h-full flex-1 flex-col items-center justify-center text-[11px] font-black text-base-content">
+                  <span className={`flex h-11 w-14 items-center justify-center rounded-full text-night shadow-md shadow-pulso/40 ${tab === 'entrenar' ? 'bg-pulso ring-2 ring-pulso-dark' : 'bg-pulso'}`}>
+                    <Icon className="h-6 w-6" />
+                  </span>
+                  Entrenar
+                </button>
+              )
+            }
+            // La pestaña Más se marca activa también dentro de sus
+            // sub-vistas (Comunidad/Explorar/Perfil).
             return (
-              <button key={t.id} onClick={() => goTab(t.id)} className={`pulso-press flex h-full flex-1 flex-col items-center justify-center text-[11px] font-bold ${tab === t.id ? 'text-base-content' : 'text-base-content/50'}`}>
+              <button key={t.id} onClick={() => goTab(t.id)} className={`pulso-press flex h-full flex-1 flex-col items-center justify-center text-[11px] font-bold ${tab === t.id ? 'text-base-content' : 'pulso-text-soft'}`}>
                 <span className="flex h-9 w-9 items-center justify-center leading-none">
                   <Icon className="h-6 w-6" />
                 </span>
                 {t.label}
-                {/* El indicador ocupa siempre su sitio (transparente si
-                    no es la pestaña activa): antes solo existía en la
-                    activa y la altura de la navegación cambiaba. */}
                 <span className={`mt-1 h-1 w-6 rounded-full ${tab === t.id ? 'bg-primary' : 'bg-transparent'}`} />
               </button>
             )

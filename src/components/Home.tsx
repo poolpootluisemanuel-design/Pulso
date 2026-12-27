@@ -1,7 +1,7 @@
 import type { MutableRefObject } from 'react'
 import type { Post, Profile, SessionItem, Workout } from '../lib/types'
 import { formatDate, weekdayName } from '../lib/utils'
-import { PulsoCard, Empty, SectionTitle, StatRow, Tag } from './ui'
+import { PulsoCard, SectionTitle, StatRow } from './ui'
 import TodaySteps from './TodaySteps'
 import { CommunityFeed } from './Community'
 import type { SearchBackHandle } from './Search'
@@ -34,11 +34,18 @@ export default function Home({ profile, sessions, workouts, posts, onRefresh, gu
   /** Grabación GPS activa: la hoja PublicProfile del feed sube 52 px (Fase 5, 6b). */
   gpsActive?: boolean
 }) {
-  const today = new Date().toISOString().slice(0, 10)
-  const upcoming = sessions.filter((s) => s.date >= today).slice(0, 3)
+  // Fecha LOCAL del dispositivo (no UTC): en Cancún (UTC-5) con
+  // toISOString() el día cambiaba a las 19:00 y una sesión de hoy
+  // desaparecía de «Tu próxima sesión».
+  const now = new Date()
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  const upcoming = sessions
+    .filter((s) => s.date >= today)
+    .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`))
+    .slice(0, 3)
+  const nextSession = upcoming[0]
   const week = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo']
   const todayIdx = (new Date().getDay() + 6) % 7
-  const trainedDays = new Set(workouts.map((w) => (new Date(w.date + 'T12:00:00').getDay() + 6) % 7))
 
   // Esta semana, estilo Strava: distancia y duración de la semana
   // (lunes a domingo), km por semana de las últimas 12, serie de
@@ -52,6 +59,9 @@ export default function Home({ profile, sessions, workouts, posts, onRefresh, gu
   const thisMonday = mondayOf(new Date())
   const thisMondayISO = toISODate(thisMonday)
   const weekWorkouts = workouts.filter((w) => mondayISO(w.date) === thisMondayISO)
+  // Días activos de ESTA semana (antes salía de todo el historial y
+  // una corrida de hace 15 días seguía pintando MA/JU en rosa).
+  const trainedDays = new Set(weekWorkouts.map((w) => (new Date(w.date + 'T12:00:00').getDay() + 6) % 7))
   const weekKm = weekWorkouts.reduce((s, w) => s + (w.distance_km ?? 0), 0)
   const weekMin = weekWorkouts.reduce((s, w) => s + (w.duration_min || 0), 0)
   const last12Mondays = Array.from({ length: 12 }, (_, i) => { const m = new Date(thisMonday); m.setDate(m.getDate() - (11 - i) * 7); return m })
@@ -94,7 +104,6 @@ export default function Home({ profile, sessions, workouts, posts, onRefresh, gu
   if (runPaces[0]) bestMarks.push({ label: 'Mejor ritmo corriendo', value: `${fmtPace(runPaces[0])} min/km` })
   if (bikePaces[0]) bestMarks.push({ label: 'Mejor ritmo en bici', value: `${fmtPace(bikePaces[0])} min/km` })
   const maxWeekKm = Math.max(...weekKmByWeek, 1)
-  const chartPts = weekKmByWeek.map((km, i) => `${20 + (i * 360) / 11},${110 - (km / maxWeekKm) * 90}`).join(' ')
   const monthShort = (d: Date) => d.toLocaleDateString('es-MX', { month: 'short' }).replace('.', '').toUpperCase()
 
   return (
@@ -103,11 +112,56 @@ export default function Home({ profile, sessions, workouts, posts, onRefresh, gu
           (botón a Perfil); aquí quedaba duplicado (B4). */}
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-xs font-bold uppercase tracking-wider text-base-content/70">{profile.zone}</p>
+          <p className="text-xs font-bold uppercase tracking-wider pulso-text-soft">{profile.zone}</p>
           <h2 className="truncate text-2xl font-black text-base-content">Hola, {profile.name} 👋</h2>
         </div>
       </div>
 
+      {/* Diseño 5 pestañas (maqueta aprobada): próxima sesión real
+          y progreso de la semana tras el saludo. «Me apunto» lleva
+          a Sesiones, donde vive el RSVP real; en invitado pide
+          cuenta. El progreso cuenta días con entrenamiento de
+          ESTA semana (lunes a domingo), sin inventar metas. */}
+      {nextSession ? (
+        <PulsoCard>
+          <p className="text-xs font-bold uppercase tracking-wider pulso-text-soft">Tu próxima sesión</p>
+          <div className="mt-2 flex items-start gap-3">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-base-200 text-2xl">
+              {sportEmoji(nextSession.sport)}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="font-black text-base-content">{nextSession.title}</p>
+              <p className="text-sm pulso-text-soft">
+                {weekdayName(nextSession.date)} {formatDate(nextSession.date)} · {nextSession.time} · {nextSession.place}
+              </p>
+              <p className="text-sm pulso-text-soft">Con {nextSession.host_name} · {nextSession.zone}</p>
+            </div>
+          </div>
+          <button
+            onClick={() => (guest ? onNeedAccount?.() : onGoSessions())}
+            className="pulso-press mt-3 min-h-11 w-full rounded-full py-3 font-black shadow-md"
+            style={{ background: 'var(--pulso-primary)', color: 'var(--pulso-on-primary)' }}
+          >
+            Me apunto
+          </button>
+        </PulsoCard>
+      ) : (
+        <PulsoCard className="!py-3">
+          <div className="flex items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold uppercase tracking-wider pulso-text-soft">Tu próxima sesión</p>
+              <p className="mt-0.5 text-sm pulso-text-soft">No hay sesiones próximas.</p>
+            </div>
+            <button
+              onClick={() => (guest ? onNeedAccount?.() : onGoSessions())}
+              className="pulso-press min-h-11 shrink-0 rounded-full px-4 text-sm font-black"
+              style={{ background: 'var(--pulso-primary)', color: 'var(--pulso-on-primary)' }}
+            >
+              Crear sesión
+            </button>
+          </div>
+        </PulsoCard>
+      )}
       {/* Tu semana (antes dos tarjetas: «Tu semana» + «Esta semana»):
           días activos, StatRow con distancia / duración /
           entrenamientos (el número de la tarjeta «🏅 Entrenamientos»
@@ -117,66 +171,87 @@ export default function Home({ profile, sessions, workouts, posts, onRefresh, gu
         <div className="mb-3 flex items-center justify-between gap-2">
           <p className="font-black text-base-content">Tu semana</p>
           <div className="flex flex-wrap justify-end gap-1.5">
-            <span className="rounded-full bg-base-200 px-2.5 py-1 text-xs font-bold text-base-content/70">{trainedDays.size} días activos</span>
-            <span className="rounded-full bg-base-200 px-2.5 py-1 text-xs font-bold text-base-content/70">Serie · {streakWeeks} {streakWeeks === 1 ? 'semana' : 'semanas'}</span>
+            <span className="rounded-full bg-base-200 px-2.5 py-1 text-xs font-bold pulso-text-soft">{trainedDays.size} {trainedDays.size === 1 ? 'día activo' : 'días activos'} · {trainedDays.size}/7</span>
           </div>
         </div>
-        <div className="flex justify-between">
+        {/* Días L–D como la maqueta final: pastillas a todo el ancho,
+            rosa el día entrenado y hoy marcado. Mismos datos. */}
+        <div className="flex gap-1.5">
           {week.map((d, i) => (
-            <div key={d} className="text-center">
-              <div className={`flex h-9 w-9 items-center justify-center rounded-full text-xs font-black shadow-sm ${trainedDays.has(i) ? 'bg-pulso text-night' : i === todayIdx ? 'bg-night text-white ring-2 ring-pulso' : 'bg-base-200 text-base-content/70'}`}>
-                {d.slice(0, 2).toUpperCase()}
-              </div>
-              <p className="mt-1 text-[11px] font-semibold text-base-content/60">{d.slice(0, 3)}</p>
+            <div
+              key={d} title={d}
+              style={trainedDays.has(i) ? { background: 'var(--pulso-primary)', color: 'var(--pulso-on-primary)' } : i === todayIdx ? { ['--tw-ring-color' as string]: 'var(--pulso-primary)' } : undefined}
+              className={`flex-1 rounded-xl py-2 text-center text-xs font-black shadow-sm ${trainedDays.has(i) ? '' : i === todayIdx ? 'bg-base-200 text-base-content ring-2' : 'bg-base-200 pulso-text-soft'}`}
+            >
+              {d.slice(0, 1).toUpperCase()}
             </div>
           ))}
         </div>
+        {/* Serie una sola vez, como la maqueta (antes chip + línea
+            duplicados, compuerta ronda 1). Mismo cálculo. */}
+        <p className="mt-2 text-sm pulso-text-soft">
+          Serie · {streakWeeks} {streakWeeks === 1 ? 'semana' : 'semanas'}{maxWeekKm > 1 ? ` · tu mejor semana: ${fmtKm(maxWeekKm)}` : ''}
+        </p>
         <StatRow
           className="mt-3"
           items={[
             { label: 'Distancia', value: Math.round(weekKm * 10) / 10, unit: 'km' },
             { label: 'Duración', value: fmtDur(weekMin) },
-            { label: 'Entrenamientos', value: workouts.length },
+            { label: 'Entrenamientos', value: weekWorkouts.length },
           ]}
         />
+        {weekKm === 0 && weekMin > 0 && (
+          <p className="mt-2 text-xs pulso-text-soft">Tienes minutos esta semana sin distancia GPS registrada.</p>
+        )}
         {weekKmByWeek.some((v) => v > 0) ? (
           <>
-            <p className="mb-1 mt-4 text-xs font-bold uppercase tracking-wider text-base-content/70">Últimas 12 semanas · km por semana</p>
-            <svg viewBox="0 0 400 130" className="h-auto w-full" role="img" aria-label="Kilómetros por semana, últimas 12 semanas">
-              <line x1="20" y1="20" x2="20" y2="110" stroke="#e2e8f0" strokeWidth="1" />
-              <line x1="20" y1="110" x2="380" y2="110" stroke="#e2e8f0" strokeWidth="1" />
-              <text x="2" y="24" fontSize="9" fill="#64748b">{fmtKm(maxWeekKm).replace(' km', '')}</text>
-              <text x="2" y="68" fontSize="9" fill="#64748b">{fmtKm(maxWeekKm / 2).replace(' km', '')}</text>
-              <text x="6" y="112" fontSize="9" fill="#64748b">0</text>
-              <polygon points={`${chartPts} 380,110 20,110`} fill="#F2A7B8" opacity="0.25" />
-              <polyline points={chartPts} fill="none" stroke="#D14D72" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
-              <circle cx="380" cy={110 - (weekKmByWeek[11] / maxWeekKm) * 90} r="4" fill="#D14D72" />
-              <text x="20" y="126" fontSize="9" fill="#64748b">{monthShort(last12Mondays[0])}</text>
-              <text x="190" y="126" fontSize="9" fill="#64748b">{monthShort(last12Mondays[6])}</text>
-              <text x="360" y="126" fontSize="9" fill="#64748b">{monthShort(last12Mondays[11])}</text>
-            </svg>
+            <p className="mb-1 mt-4 text-xs font-bold uppercase tracking-wider pulso-text-soft">Últimas 12 semanas · km por semana</p>
+            <div className="flex h-24 items-end gap-1" role="img" aria-label={`Kilómetros por semana, últimas 12 semanas. Mejor semana ${fmtKm(maxWeekKm)}.`}>
+              {weekKmByWeek.map((km, i) => (
+                <div key={i} className="flex flex-1 flex-col items-center justify-end gap-1 self-stretch">
+                  <div
+                    title={`${fmtKm(km)}`}
+                    className="w-full rounded-t-md"
+                    style={{
+                      height: `${Math.max(4, (km / maxWeekKm) * 100)}%`,
+                      // Semana actual rosa sólida; pasadas con token
+                      // propio: lila sólido en claro (el 55% daba
+                      // 1.77:1, casi invisible) y atenuado en oscuro
+                      // para no tapar la semana actual.
+                      background: i === 11 ? 'var(--pulso-primary)' : 'var(--pulso-chart-past)',
+                    }}
+                  />
+                </div>
+              ))}
+            </div>
+            <div className="mt-1 flex justify-between text-[10px] font-bold uppercase pulso-text-soft">
+              <span>{monthShort(last12Mondays[0])}</span>
+              <span>Mejor: {fmtKm(maxWeekKm)}</span>
+              <span>{monthShort(last12Mondays[11])}</span>
+            </div>
           </>
         ) : (
-          <p className="mt-4 rounded-xl bg-base-200 p-2 text-sm text-base-content/70">Aún no hay kilómetros registrados en las últimas 12 semanas.</p>
+          <p className="mt-4 rounded-xl bg-base-200 p-2 text-sm pulso-text-soft">Aún no hay kilómetros registrados en las últimas 12 semanas.</p>
         )}
         <p className="mb-2 mt-4 font-black text-base-content">Mejores tiempos</p>
         {bestMarks.length === 0 ? (
-          <p className="text-sm text-base-content/70">Sin marcas todavía: graba un entrenamiento con GPS para ver tu mejor ritmo y tu mejor 5 km.</p>
+          <p className="text-sm pulso-text-soft">Sin marcas todavía: graba con GPS y aquí verás tu mejor ritmo y 5 km.</p>
         ) : (
-          <div className="space-y-1.5">
+          <div className="grid grid-cols-2 gap-2">
             {bestMarks.map((m) => (
-              <div key={m.label} className="flex items-center justify-between text-sm">
-                <span className="text-base-content/70">{m.label}</span>
-                <span className="font-black text-base-content">{m.value}</span>
+              <div key={m.label} className="rounded-2xl bg-base-200 px-3 py-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider pulso-text-soft">{m.label}</p>
+                <p className="text-lg font-black tabular-nums text-base-content">{m.value}</p>
               </div>
             ))}
           </div>
         )}
-        <p className="mt-3 text-xs text-base-content/60">El mejor 5 km se estima con tu mejor ritmo (5 × ritmo). El desnivel no se muestra: PULSO no guarda altura del GPS.</p>
+        <p className="mt-3 text-xs pulso-text-soft">El 5 km se estima con tu mejor ritmo. Sin desnivel: PULSO no guarda altura.</p>
       </PulsoCard>
 
       {/* Entrenar: botón destacado, se conserva tal cual. */}
-      <button onClick={onGoTrain} className="pulso-press flex w-full items-center justify-center gap-2 rounded-3xl bg-pulso py-4 text-lg font-black text-night shadow-lg shadow-pulso/40">
+      <button onClick={onGoTrain} className="pulso-press flex min-h-11 w-full items-center justify-center gap-2 rounded-3xl py-4 text-lg font-black shadow-lg"
+        style={{ background: 'var(--pulso-primary)', color: 'var(--pulso-on-primary)' }}>
         <IconPlay className="h-6 w-6" /> Entrenar con GPS
       </button>
 
@@ -187,40 +262,13 @@ export default function Home({ profile, sessions, workouts, posts, onRefresh, gu
           todo público; sin Segmented Siguiendo/Descubrir hasta que
           exista el grafo de seguimiento). */}
       <div className="space-y-2">
-        <SectionTitle>Actividad de la comunidad</SectionTitle>
+        <SectionTitle>De tu comunidad</SectionTitle>
         <CommunityFeed
           profile={profile} posts={posts} workouts={workouts} onRefresh={onRefresh}
           guest={guest} onNeedAccount={onNeedAccount} backButtonRef={backButtonRef} gpsActive={gpsActive}
         />
       </div>
 
-      {/* Próximas sesiones, lista compacta. */}
-      <div className="flex items-center justify-between">
-        <SectionTitle>Próximas sesiones</SectionTitle>
-        <button className="text-sm font-bold text-base-content" onClick={onGoSessions}>Ver todas →</button>
-      </div>
-      {upcoming.length === 0 ? (
-        <Empty text="No hay sesiones próximas. Crea la primera en la pestaña Comunidad." />
-      ) : (
-        upcoming.map((s) => (
-          <PulsoCard key={s.id}>
-            <div className="flex items-start gap-3">
-              <div className="flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-2xl bg-night text-white">
-                <span className="text-lg leading-none">{sportEmoji(s.sport)}</span>
-                <span className="mt-0.5 text-[10px] font-bold">{s.date.slice(8, 10)}/{s.date.slice(5, 7)}</span>
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap gap-1.5"><Tag>{s.sport}</Tag><Tag>{s.level}</Tag></div>
-                <p className="mt-1 font-black text-base-content">{s.title}</p>
-                <p className="text-sm text-base-content/70">
-                  {weekdayName(s.date)} {formatDate(s.date)} · {s.time} · {s.place}
-                </p>
-                <p className="text-sm text-base-content/60">Con {s.host_name} · {s.zone}</p>
-              </div>
-            </div>
-          </PulsoCard>
-        ))
-      )}
     </div>
   )
 }

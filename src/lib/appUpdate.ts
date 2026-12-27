@@ -16,7 +16,7 @@
 //    (ese archivo se lee en remoto, no hace falta recompilar).
 // El version.json que viaja DENTRO del APK no se usa para comparar:
 // la comparación siempre lee el remoto de GitHub.
-const APP_BUILD = 24 // Build 24: una sola fuente de música a la vez + mini-barra que refleja lo que suena.
+const APP_BUILD = 76 // Build 76: APK unificada rediseño real 1.0.30 (etapas 0–6).
 
 export interface RemoteVersion {
   versionCode: number

@@ -73,7 +73,7 @@ export default function PublicProfile({ profile, posts, workouts, title, onClose
               )}
               <div className="min-w-0">
                 <p className="text-lg font-bold text-base-content">{profile.name}{profile.beginner ? ' · 🌱 Principiante' : ''}</p>
-                <p className="text-sm text-base-content/70">{profile.zone}</p>
+                <p className="text-sm pulso-text-soft">{profile.zone}</p>
                 {profile.bio && <p className="mt-1 text-sm text-base-content">{profile.bio}</p>}
               </div>
             </div>
@@ -83,7 +83,7 @@ export default function PublicProfile({ profile, posts, workouts, title, onClose
               </div>
             )}
             {profile.availability.length > 0 && (
-              <p className="mt-2 text-xs text-base-content/60">Disponible: {profile.availability.join(', ')}</p>
+              <p className="mt-2 text-xs pulso-text-soft">Disponible: {profile.availability.join(', ')}</p>
             )}
             {profile.is_coach && (
               <p className="mt-2 rounded-xl bg-base-200 p-2 text-sm font-semibold text-base-content">
@@ -102,7 +102,7 @@ export default function PublicProfile({ profile, posts, workouts, title, onClose
                 const route = parseRoutePost(p.text)
                 return (
                   <PulsoCard key={p.id}>
-                    <p className="text-sm text-base-content/70">{new Date(p.created_at).toLocaleString('es-MX')}</p>
+                    <p className="text-sm pulso-text-soft">{new Date(p.created_at).toLocaleString('es-MX')}</p>
                     {route ? (
                       <WorkoutPostCard
                         sport={route.sport}

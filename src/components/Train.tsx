@@ -10,6 +10,7 @@ import type { RecommendedRoute } from '../lib/routes'
 import type { MusicStatus } from './MusicPlayer'
 import type { SheetState } from './MapBottomSheet'
 import PublishWorkoutCard from './PublishWorkoutCard'
+import { ThemeToggle } from './ui'
 import type { PublishVisibility } from './PublishWorkoutCard'
 
 export interface TrainActivity { gps: GpsProgress | null; music: MusicStatus | null }
@@ -34,22 +35,9 @@ export interface TrainBackHandle {
  *  Perfil › «Mis números», no se duplican aquí. El mini
  *  reproductor NO se copia aquí: sigue en el dock de App.tsx,
  *  como siempre. */
-export default function Train({ profile, workouts, onRefresh, onActivity, guideRoute, onGuideDone, backButtonRef, onSavedGoHome, onGoProfile }: { profile: Profile; workouts: Workout[]; posts: Post[]; onRefresh: () => void; onActivity?: (a: TrainActivity) => void; guideRoute?: RecommendedRoute | null; onGuideDone?: () => void; backButtonRef?: MutableRefObject<TrainBackHandle | null>; /** A4: al confirmar/cerrar la tarjeta de publicar tras guardar, ir a Inicio (App lo cablea a goTab('inicio')). */ onSavedGoHome?: () => void; /** «Registrar manual» va a Perfil › Entrenamiento (App lo cablea a goTab('perfil')). */ onGoProfile?: () => void }) {
-  // Tema claro / oscuro SOLO en Entrenar (decisión aprobada): se
-  // guarda en localStorage y se aplica con data-theme en la raíz de
-  // esta pantalla; los temas "pulso" / "pulso-dark" viven en
-  // src/index.css (copiados de la maqueta). Sin valor guardado,
-  // se sigue el sistema.
-  const [dark, setDark] = useState(() => {
-    try {
-      const saved = localStorage.getItem('pulso_entrenar_theme')
-      if (saved) return saved === 'dark'
-      return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false
-    } catch { return false }
-  })
-  useEffect(() => {
-    try { localStorage.setItem('pulso_entrenar_theme', dark ? 'dark' : 'light') } catch { /* noop */ }
-  }, [dark])
+export default function Train({ profile, workouts, onRefresh, onActivity, guideRoute, onGuideDone, backButtonRef, onSavedGoHome, onGoProfile, onDrawRoute, dark, onToggleTheme }: { dark: boolean; onToggleTheme: () => void; profile: Profile; workouts: Workout[]; posts: Post[]; onRefresh: () => void; onActivity?: (a: TrainActivity) => void; guideRoute?: RecommendedRoute | null; onGuideDone?: () => void; backButtonRef?: MutableRefObject<TrainBackHandle | null>; /** A4: al confirmar/cerrar la tarjeta de publicar tras guardar, ir a Inicio (App lo cablea a goTab('inicio')). */ onSavedGoHome?: () => void; /** «Registrar manual» va a Perfil › Entrenamiento (App lo cablea a Más › Perfil). */ onGoProfile?: () => void; /** «Dibujar ruta» lleva a Más › Explorar › Rutas, donde vive el dibujo. */ onDrawRoute?: () => void }) {
+  // Etapa 0: tema global de App (claro/oscuro para toda la app);
+  // Entrenar ya no es isla ni guarda su propio tema.
 
   // Hoja inferior: contraída (~76 px) / media (42%) / expandida
   // (85%). Empieza en media para que se vean los controles de
@@ -73,57 +61,47 @@ export default function Train({ profile, workouts, onRefresh, onActivity, guideR
   const [showSensors, setShowSensors] = useState(false)
   // Tarjeta de publicar (el entrenamiento recién guardado con GPS).
   const [toPublish, setToPublish] = useState<Workout | null>(null)
+  // Overlay de GpsTracker abierto (cuenta atrás o celebración,
+  // spec 2026-12-27): su función de cierre, o null. El botón
+  // atrás lo cierra/cancela antes que la tarjeta de publicar.
+  const [gpsOverlayClose, setGpsOverlayClose] = useState<(() => void) | null>(null)
   // Botón atrás (T3.1): avisar a App si la tarjeta de publicar está
   // abierta y exponer cómo cerrarla sin remontar.
   useEffect(() => {
     if (!backButtonRef) return
     backButtonRef.current = {
-      hasSubview: toPublish !== null,
-      closeSubview: () => { setToPublish(null) },
+      hasSubview: toPublish !== null || gpsOverlayClose !== null,
+      closeSubview: () => { if (gpsOverlayClose) gpsOverlayClose(); else setToPublish(null) },
     }
     return () => { backButtonRef.current = null }
-  }, [toPublish, backButtonRef])
+  }, [toPublish, gpsOverlayClose, backButtonRef])
   useEffect(() => {
     if (toPublish) setSheet('expanded')
   }, [toPublish])
 
-  // Interruptor de tema (Fase 1, spec §4.2): vive en el encabezado
-  // de la hoja inferior (GpsTracker lo recibe como headerActions y
-  // lo dibuja en el `header` de la hoja), no en la pastilla flotante
-  // del mapa, donde estaba escondido. Compacto: una sola fila con el
-  // toggle y las dos etiquetas. Sigue actuando SOLO sobre el
-  // contenedor de esta pantalla (data-theme de abajo), nunca sobre
-  // la raíz de la app (guarda anti-fuga, spec §6).
-  const themeToggle = (
-    <label className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-base-200 px-2 py-1 text-base-content select-none">
-      <span className="text-[11px] font-bold">Claro</span>
-      <input
-        type="checkbox"
-        className="toggle toggle-primary toggle-sm"
-        checked={dark}
-        onChange={(e) => setDark(e.target.checked)}
-        aria-label="Cambiar a tema oscuro"
-      />
-      <span className="text-[11px] font-bold">Oscuro</span>
-    </label>
-  )
+  // Interruptor de tema global (etapa 0): mismo estado de App que
+  // la cabecera, un solo botón de icono compacto en el encabezado
+  // de la hoja. Alterna claro/oscuro de TODA la app y persiste la
+  // elección; ya no hay tema isla de Entrenar.
+  const themeToggle = <ThemeToggle dark={dark} onToggle={onToggleTheme} />
 
-  // Junto a él va el botón «Sensores» (BLE + relojes, pantalla
-  // completa): el pulso en vivo de la banda se ve como 4ª
-  // estadística mientras grabas.
+  // Junto a él va «Sensores» (BLE + relojes, pantalla completa),
+  // también compacto de icono: el pulso en vivo de la banda se ve
+  // como 4ª estadística mientras grabas.
   const headerActions = (
     <span className="flex shrink-0 items-center gap-1.5">
       <button type="button" onClick={() => setShowSensors(true)}
-        className="flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-base-200 px-2 py-1 text-[11px] font-bold text-base-content select-none"
-        aria-label="Abrir sensores Bluetooth">
-        ⌁ Sensores
+        className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-base-200 text-base font-bold text-base-content select-none"
+        aria-label="Abrir sensores Bluetooth"
+        title="Sensores">
+        <span aria-hidden="true">⌁</span>
       </button>
       {themeToggle}
     </span>
   )
 
   return (
-    <div data-theme={dark ? 'pulso-dark' : 'pulso'}>
+    <div>
       <GpsTracker
         profile={profile}
         onProgress={setGps}
@@ -132,16 +110,27 @@ export default function Train({ profile, workouts, onRefresh, onActivity, guideR
         // respaldo si no hay destino de perfil.
         onCancel={() => setSheet('expanded')}
         onShowManual={onGoProfile}
+        onDrawRoute={onDrawRoute}
         guide={guideRoute}
         onClearGuide={() => onGuideDone?.()}
         sheetState={sheet}
         onSheetStateChange={setSheet}
         headerActions={headerActions}
+        onOverlayChange={(close) => setGpsOverlayClose(() => close)}
         onSave={async (r) => {
-          const saved = await logWorkout({ profile_id: profile.id, sport: r.sport, date: todayISO(), duration_min: r.durationMin, distance_km: r.distanceKm, steps: r.steps, notes: `Ruta GPS · ${r.route.length} puntos`, route: r.route })
-          setToPublish(saved)
-          onGuideDone?.()
-          onRefresh()
+          setErr('')
+          try {
+            const saved = await logWorkout({ profile_id: profile.id, sport: r.sport, date: todayISO(), duration_min: r.durationMin, distance_km: r.distanceKm, steps: r.steps, notes: `Ruta GPS · ${r.route.length} puntos`, route: r.route })
+            setToPublish(saved)
+            onGuideDone?.()
+            onRefresh()
+          } catch (e2) {
+            // Error visible en la hoja y se relanza para que
+            // GpsTracker no celebre un guardado que no fue.
+            setErr(e2 instanceof Error ? e2.message : 'No se pudo guardar el entrenamiento.')
+            setSheet('expanded')
+            throw e2
+          }
         }}
       >
         {/* Tarjeta de publicar: al guardar un GPS aparece arriba de

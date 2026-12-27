@@ -8,6 +8,16 @@ export function todayISO(): string {
   return new Date().toISOString().slice(0, 10)
 }
 
+/** Fecha de hoy en hora LOCAL del dispositivo (YYYY-MM-DD). Se usa al
+ *  crear sesiones: con todayISO() (UTC) en Cancún (UTC-5) el día
+ *  cambiaba a las 19:00, el formulario arrancaba en mañana y crear
+ *  para hoy se rechazaba como «fecha pasada». Mismo patrón que
+ *  Home.tsx («Tu próxima sesión», 1.0.20). */
+export function todayLocalISO(): string {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
 export function addDaysISO(days: number): string {
   const d = new Date()
   d.setDate(d.getDate() + days)
@@ -89,6 +99,14 @@ interface Medal {
   id: string
   label: string
   earned: boolean
+  /** Avance real hacia la meta (maqueta final, Fase 1): mismos
+   *  datos que deciden `earned`, sin cambiar ninguna regla. */
+  progress: number
+  target: number
+  /** «Vas en 7.4 km» / «Vas en 8 entrenamientos». */
+  progressLabel: string
+  /** «Te faltan 2.6 km» (vacío si ya está lograda). */
+  missingLabel: string
 }
 
 export function computeMedals(workouts: Workout[]): Medal[] {
@@ -98,13 +116,43 @@ export function computeMedals(workouts: Workout[]): Medal[] {
     const d = new Date(w.date + 'T12:00:00')
     return Date.now() - d.getTime() <= 7 * 24 * 3600 * 1000
   }).length
+  const count = (value: number, target: number, unit: string, unitSingular: string) => {
+    const missing = Math.max(0, target - value)
+    return {
+      progress: Math.min(value, target),
+      target,
+      progressLabel: `Vas en ${value} ${value === 1 ? unitSingular : unit}`,
+      missingLabel: missing > 0 ? `Te falta${missing === 1 ? '' : 'n'} ${missing} ${missing === 1 ? unitSingular : unit}` : '',
+    }
+  }
+  const kmMissing = Math.max(0, 10 - totalKm)
+  // Redondeo honesto (compuerta tester ronda 1): con 9.96 km,
+  // toFixed(1) decía «Vas en 10.0 km» y «Te faltan 0.0 km» sin
+  // estar lograda. Si falta menos de 0.1 se muestran 2 decimales;
+  // si no, el avance se trunca a 1 decimal y lo que falta se
+  // redondea hacia arriba, para que «Te faltan» nunca sea 0.0
+  // sin estar lograda. La regla earned no cambia.
+  const kmClose = kmMissing > 0 && kmMissing < 0.1
+  const kmProgressLabel = kmClose
+    ? `Vas en ${(Math.floor(totalKm * 100) / 100).toFixed(2)} km`
+    : `Vas en ${(Math.floor(totalKm * 10) / 10).toFixed(1)} km`
+  const kmMissingLabel = kmMissing <= 0
+    ? ''
+    : kmClose
+      ? `Te faltan ${(Math.ceil(kmMissing * 100) / 100).toFixed(2)} km`
+      : `Te faltan ${(Math.ceil(kmMissing * 10) / 10).toFixed(1)} km`
   return [
-    { id: 'primero', label: 'Primer entrenamiento', earned: workouts.length >= 1 },
-    { id: 'tres-semana', label: '3 entrenamientos en una semana', earned: last7 >= 3 },
-    { id: 'diez-km', label: '10 km acumulados', earned: totalKm >= 10 },
-    { id: 'racha-3', label: 'Racha de 3 días', earned: streak >= 3 },
-    { id: 'racha-7', label: 'Racha de 7 días', earned: streak >= 7 },
-    { id: 'diez-entrenos', label: '10 entrenamientos', earned: workouts.length >= 10 },
+    { id: 'primero', label: 'Primer entrenamiento', earned: workouts.length >= 1, ...count(workouts.length, 1, 'entrenamientos', 'entrenamiento') },
+    { id: 'tres-semana', label: '3 entrenamientos en una semana', earned: last7 >= 3, ...count(last7, 3, 'esta semana', 'esta semana') },
+    {
+      id: 'diez-km', label: '10 km acumulados', earned: totalKm >= 10,
+      progress: Math.min(totalKm, 10), target: 10,
+      progressLabel: kmProgressLabel,
+      missingLabel: kmMissingLabel,
+    },
+    { id: 'racha-3', label: 'Racha de 3 días', earned: streak >= 3, ...count(streak, 3, 'días seguidos', 'día seguido') },
+    { id: 'racha-7', label: 'Racha de 7 días', earned: streak >= 7, ...count(streak, 7, 'días seguidos', 'día seguido') },
+    { id: 'diez-entrenos', label: '10 entrenamientos', earned: workouts.length >= 10, ...count(workouts.length, 10, 'entrenamientos', 'entrenamiento') },
   ]
 }
 

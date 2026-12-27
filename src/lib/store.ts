@@ -7,8 +7,8 @@
 //   modo local ya no se usa: cada persona crea su cuenta real.
 // Nunca se inventan credenciales aquí.
 import { supabase, supabaseConfigured } from './supabase'
-import type { AuthUser, Business, Challenge, Level, PlanTask, Post, Profile, Rsvp, SessionItem, SportLevel, TrainingPlan, Workout } from './types'
-import { addDaysISO, randomToken, sha256, todayISO, uid } from './utils'
+import type { AuthUser, Business, Challenge, Level, PersonalChallenge, PlanTask, Post, PostPulso, Profile, Rsvp, SessionItem, SportLevel, TrainingPlan, Workout } from './types'
+import { addDaysISO, randomToken, sha256, todayLocalISO, uid } from './utils'
 
 export const mode = supabaseConfigured ? 'supabase' : 'local'
 
@@ -778,7 +778,7 @@ export async function createSession(s: Omit<SessionItem, 'id'>): Promise<Session
   if (place.length > 100) throw new Error('El lugar no puede pasar de 100 caracteres.')
   const capacity = Number(s.capacity)
   if (!Number.isFinite(capacity) || capacity < 2 || capacity > 50) throw new Error('El cupo debe ser entre 2 y 50 personas.')
-  if (s.date < todayISO()) throw new Error('La fecha de la sesión no puede ser pasada.')
+  if (s.date < todayLocalISO()) throw new Error('La fecha de la sesión no puede ser pasada.')
   const item: SessionItem = { ...s, title, place, capacity, id: uid() }
   if (supabaseConfigured && supabase) {
     try {
@@ -1047,6 +1047,161 @@ export async function listChallenges(): Promise<Challenge[]> {
     }
   }
   return load<Challenge[]>('challenges', [])
+}
+
+// ---------- Reto personal (etapa 4, tabla personal_challenges) ----------
+// Privado por RLS: solo el dueño lee/crea/borra. Sin caché ni cola
+// offline a propósito: si no hay conexión o la tabla aún no existe
+// en el servidor, el error sube y la pantalla lo muestra; nunca se
+// simula un guardado. En modo local (sin Supabase configurado) vive
+// en localStorage, como el resto de datos locales de la app.
+function rowToPersonalChallenge(r: Record<string, unknown>): PersonalChallenge {
+  return {
+    id: String(r.id),
+    profile_id: String(r.profile_id),
+    target_km: Number(r.target_km),
+    days: Number(r.days),
+    start_date: String(r.start_date),
+    created_at: String(r.created_at || ''),
+  }
+}
+
+export async function listPersonalChallenges(profileId: string): Promise<PersonalChallenge[]> {
+  if (supabaseConfigured && supabase) {
+    const { data, error } = await withTimeout(
+      supabase.from('personal_challenges').select('*').eq('profile_id', profileId).order('created_at', { ascending: false })
+    )
+    if (error) throw new Error(error.message)
+    return (data || []).map((r) => rowToPersonalChallenge(r as Record<string, unknown>))
+  }
+  return load<PersonalChallenge[]>('personal_challenges', []).filter((c) => c.profile_id === profileId)
+}
+
+// UUID generado en el cliente para un intento de creación: si la
+// respuesta se pierde (timeout) y se reintenta el mismo intento, el
+// insert lleva el mismo id y el servidor no duplica la fila.
+export function newPersonalChallengeId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  const bytes = new Uint8Array(16)
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') crypto.getRandomValues(bytes)
+  else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256)
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
+export async function createPersonalChallenge(
+  profileId: string, targetKm: number, days: number, id: string, startDate: string,
+): Promise<PersonalChallenge> {
+  if (supabaseConfigured && supabase) {
+    const { data, error } = await withTimeout(
+      supabase.from('personal_challenges')
+        .insert({ id, profile_id: profileId, target_km: targetKm, days, start_date: startDate })
+        .select('*')
+        .single()
+    )
+    if (error) {
+      // Conflicto de id: el intento anterior sí llegó al servidor
+      // (p. ej. timeout con la fila ya guardada). Se recupera la
+      // fila propia y se trata como guardado, sin duplicar.
+      const conflict = (error as { code?: string }).code === '23505'
+        || /duplicate key|already exists|unique constraint/i.test(error.message)
+      if (!conflict) throw new Error(error.message)
+      const { data: existing, error: fetchError } = await withTimeout(
+        supabase.from('personal_challenges').select('*').eq('id', id).eq('profile_id', profileId).maybeSingle()
+      )
+      if (fetchError) throw new Error(fetchError.message)
+      if (!existing) throw new Error(error.message)
+      return rowToPersonalChallenge(existing as Record<string, unknown>)
+    }
+    return rowToPersonalChallenge(data as Record<string, unknown>)
+  }
+  const list = load<PersonalChallenge[]>('personal_challenges', [])
+  const existing = list.find((c) => c.id === id && c.profile_id === profileId)
+  if (existing) return existing
+  const item: PersonalChallenge = {
+    id, profile_id: profileId, target_km: targetKm, days,
+    start_date: startDate, created_at: new Date().toISOString(),
+  }
+  save('personal_challenges', [item, ...list])
+  return item
+}
+
+// Devuelve true si borró la fila y false si ya no existía (cero
+// filas: p. ej. el borrado anterior con timeout sí llegó). Cero
+// filas no es error: el reto ya no está.
+export async function deletePersonalChallenge(id: string, profileId: string): Promise<boolean> {
+  if (supabaseConfigured && supabase) {
+    const { data, error } = await withTimeout(
+      supabase.from('personal_challenges').delete().eq('id', id).eq('profile_id', profileId).select('id')
+    )
+    if (error) throw new Error(error.message)
+    return !!data && data.length > 0
+  }
+  const list = load<PersonalChallenge[]>('personal_challenges', [])
+  const next = list.filter((c) => !(c.id === id && c.profile_id === profileId))
+  save('personal_challenges', next)
+  return next.length < list.length
+}
+
+// ---------- ¡Pulso! en publicaciones (etapa 5, tabla post_pulsos) ----------
+// Un ¡Pulso! por persona por publicación: la llave primaria
+// (post_id, profile_id) lo impone en la base, y RLS prohíbe darse
+// ¡Pulso! a uno mismo. Sin caché ni cola offline a propósito: si no
+// hay conexión o la tabla aún no existe en el servidor, el error
+// sube y la pantalla lo muestra; nunca se simula el contador. En
+// modo local (sin Supabase configurado) vive en localStorage, como
+// el resto de datos locales de la app.
+export async function listPostPulsos(postIds: string[]): Promise<PostPulso[]> {
+  if (postIds.length === 0) return []
+  if (supabaseConfigured && supabase) {
+    const { data, error } = await withTimeout(
+      supabase.from('post_pulsos').select('*').in('post_id', postIds)
+    )
+    if (error) throw new Error(error.message)
+    return (data || []) as PostPulso[]
+  }
+  const wanted = new Set(postIds)
+  return load<PostPulso[]>('post_pulsos', []).filter((r) => wanted.has(r.post_id))
+}
+
+export async function addPostPulso(postId: string, profileId: string): Promise<void> {
+  if (supabaseConfigured && supabase) {
+    const { error } = await withTimeout(
+      supabase.from('post_pulsos').insert({ post_id: postId, profile_id: profileId })
+    )
+    if (error) {
+      // Conflicto de llave: ese ¡Pulso! ya existe (p. ej. el intento
+      // anterior con timeout sí llegó). Es el estado buscado, no un
+      // duplicado: la llave primaria impide contar dos veces.
+      const conflict = (error as { code?: string }).code === '23505'
+        || /duplicate key|already exists|unique constraint/i.test(error.message)
+      if (!conflict) throw new Error(error.message)
+    }
+    return
+  }
+  const post = load<Post[]>('posts', []).find((p) => p.id === postId)
+  if (post && post.profile_id === profileId) throw new Error('No puedes darte ¡Pulso! a ti mismo.')
+  const list = load<PostPulso[]>('post_pulsos', [])
+  if (!list.some((r) => r.post_id === postId && r.profile_id === profileId)) {
+    save('post_pulsos', [...list, { post_id: postId, profile_id: profileId, created_at: new Date().toISOString() }])
+  }
+}
+
+// Quitar es idempotente: cero filas (ya no existía, p. ej. el
+// borrado anterior con timeout sí llegó) no es error.
+export async function removePostPulso(postId: string, profileId: string): Promise<void> {
+  if (supabaseConfigured && supabase) {
+    const { error } = await withTimeout(
+      supabase.from('post_pulsos').delete().eq('post_id', postId).eq('profile_id', profileId)
+    )
+    if (error) throw new Error(error.message)
+    return
+  }
+  save('post_pulsos', load<PostPulso[]>('post_pulsos', []).filter(
+    (r) => !(r.post_id === postId && r.profile_id === profileId),
+  ))
 }
 
 export async function listPosts(): Promise<Post[]> {

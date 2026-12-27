@@ -226,6 +226,21 @@ export default function MapView({
   // La aguja «N» rota con él; tocar la brújula vuelve al norte y
   // apaga el seguimiento de rumbo.
   const [bearing, setBearing] = useState(0)
+  // Alto real del área del mapa (corrección ronda 1 etapa 3): en
+  // inmersivo con la hoja media el área queda baja y la columna
+  // derecha completa (brújula+rumbo+Ubicación+ⓘ+zoom+2D/3D) se
+  // recortaba por abajo. Se mide el contenedor y con área baja se
+  // esconden zoom y 2D/3D, como compactControls en mapas bajos;
+  // al contraer la hoja el área crece y vuelven solos.
+  const [mapAreaH, setMapAreaH] = useState(0)
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setMapAreaH(el.clientHeight))
+    ro.observe(el)
+    setMapAreaH(el.clientHeight)
+    return () => ro.disconnect()
+  }, [])
   // Seguimiento de rumbo en curso: se enciende cuando GpsTracker lo
   // pide (grabando/en pausa con rumbo válido) y se apaga al tocar la
   // brújula o cuando GpsTracker deja de pedirlo (pausa/terminar).
@@ -295,12 +310,22 @@ export default function MapView({
   // fuera de este componente y nunca se ve afectada.
   const [styleLoaded, setStyleLoaded] = useState(false)
   const [fallbackNotice, setFallbackNotice] = useState<string | null>(null)
+  // Pastilla visible mientras un reintento MANUAL de Mapbox está en
+  // curso (ver retryMapbox): el reintento corre en segundo plano y
+  // sin esto parecía que tocar el aviso no hacía nada. Espejo en
+  // estado de manualRetryRef, solo para pintar; la lógica sigue
+  // mandando por el ref.
+  const [retryingMapbox, setRetryingMapbox] = useState(false)
   // ¿El fondo deportivo activo es Mapbox? (para la atribución: el
   // logo de Mapbox y «Improve this map» solo se muestran con Mapbox).
   // Espejo en estado de sportVariantRef, que manda en el respaldo.
   const [sportIsMapbox, setSportIsMapbox] = useState(() => sportStyleIsMapbox())
   // Hoja de fuentes de datos de los mapas (botón ⓘ junto a la atribución).
   const [showSources, setShowSources] = useState(false)
+  // Pulido 1.0.19 (Entrenar limpio): los fondos Deportivo/Oscuro/
+  // Satélite ya no viven como tres chips sobre el mapa; un solo
+  // botón «Capas» los despliega y se cierra al elegir.
+  const [showLayers, setShowLayers] = useState(false)
   const styleLoadedRef = useRef(false)
   // Paso del respaldo ya usado este montaje: 0 = ninguno, 1 = ya se
   // pasó a Liberty, 2 = ya se pasó a satélite (sin más pasos).
@@ -324,7 +349,9 @@ export default function MapView({
   const styleTimerRef = useRef<number | null>(null)
   // Timer del aviso de respaldo: guardado en ref para limpiarlo antes
   // de rearmar (si fallbackToNext corre dos veces en <8 s, el primer
-  // timer no debe borrar el segundo aviso).
+  // timer no debe borrar el segundo aviso). Solo se arma para avisos
+  // informativos; el aviso de reintento es persistente (sin timer)
+  // para que Luis alcance a tocarlo.
   const fallbackNoticeTimerRef = useRef<number | null>(null)
   function setStyleLoadedBoth(v: boolean) {
     styleLoadedRef.current = v
@@ -336,11 +363,18 @@ export default function MapView({
       styleTimerRef.current = null
     }
   }
-  function showFallbackNotice(msg: string) {
+  // Aviso de respaldo. Con persistent=true el aviso se queda visible
+  // hasta que el usuario lo cierre con la ✕ o el reintento tenga
+  // éxito (retryMapbox lo borra); sin él, se auto-borra a los 8 s.
+  // El aviso de reintento es persistente porque a los 8 s Luis no
+  // alcanzaba a tocarlo.
+  function showFallbackNotice(msg: string, persistent = false) {
     if (fallbackNoticeTimerRef.current !== null) {
       window.clearTimeout(fallbackNoticeTimerRef.current)
+      fallbackNoticeTimerRef.current = null
     }
     setFallbackNotice(msg)
+    if (persistent) return
     fallbackNoticeTimerRef.current = window.setTimeout(() => {
       fallbackNoticeTimerRef.current = null
       setFallbackNotice(null)
@@ -364,6 +398,7 @@ export default function MapView({
     if (fallbackStepRef.current >= 2) return
     clearStyleTimer()
     manualRetryRef.current = false
+    setRetryingMapbox(false)
     resetTileAuthErrors()
     setStyleLoadedBoth(false)
     const map = mapRef.current
@@ -373,12 +408,14 @@ export default function MapView({
       setSportIsMapbox(false)
       // El aviso es un botón: tocarlo reintenta Mapbox (ver
       // onFallbackNoticeTap); por eso lleva «Toca para reintentar».
+      // Persistente: sin timer, para que alcance a tocarlo.
       showFallbackNotice(
         reason === 'timeout'
           ? 'Mapbox tardó demasiado. Toca para reintentar.'
           : reason === 'auth'
             ? 'Mapbox rechazó la conexión. Toca para reintentar.'
             : 'Mapbox no cargó. Toca para reintentar.',
+        true,
       )
       if (map) {
         try { map.setStyle(LIBERTY_STYLE_URL) } catch { /* noop */ }
@@ -415,6 +452,7 @@ export default function MapView({
       // aviso o el chip «Deportivo» vuelva a reintentar.
       if (manualRetryRef.current) {
         manualRetryRef.current = false
+        setRetryingMapbox(false)
         // La variante que se intentó: sin token el deportivo es
         // Liberty y el aviso no debe decir «Mapbox».
         const triedMapbox = sportVariantRef.current === 'mapbox'
@@ -429,6 +467,7 @@ export default function MapView({
           triedMapbox
             ? 'Mapbox tardó demasiado. Toca para reintentar.'
             : 'El mapa no cargó. Toca para reintentar.',
+          true,
         )
         return
       }
@@ -459,8 +498,11 @@ export default function MapView({
   // «Deportivo»): corre en SEGUNDO PLANO. No se toca styleLoaded:
   // el fondo de respaldo (Liberty) sigue visible y el overlay
   // «Cargando mapa…» no tapa chips ni controles (antes un toque
-  // accidental dejaba el mapa inutilizable hasta 45 s). Si el
-  // reintento carga, `style.load` lo deja todo como está; si
+  // accidental dejaba el mapa inutilizable hasta 45 s). La única
+  // señal visible es la pastilla «Reintentando Mapbox…»
+  // (retryingMapbox): se muestra al entrar y se quita al cargar el
+  // estilo (style.load), al expirar el timer o al cambiar de fondo.
+  // Si el reintento carga, `style.load` lo deja todo como está; si
   // expira, el timer vuelve a Liberty y muestra de nuevo el aviso
   // de «tardó demasiado», sin llamar a fallbackToNext (ver
   // armStyleTimeout). Resetea styleRetryRef a 0 para que el
@@ -479,6 +521,7 @@ export default function MapView({
     sportVariantRef.current = sportStyleIsMapbox() ? 'mapbox' : 'liberty'
     setSportIsMapbox(sportStyleIsMapbox())
     manualRetryRef.current = true
+    setRetryingMapbox(true)
     const map = mapRef.current
     if (map) {
       try { map.setStyle(sportStyleUrl()) } catch { /* noop */ }
@@ -576,6 +619,7 @@ export default function MapView({
     map.on('style.load', () => {
       clearStyleTimer()
       manualRetryRef.current = false
+      setRetryingMapbox(false)
       resetTileAuthErrors()
       styleRetryRef.current = 0
       setStyleLoadedBoth(true)
@@ -850,6 +894,7 @@ export default function MapView({
     try { localStorage.setItem(BASEMAP_KEY, next) } catch { /* sin localStorage */ }
     resetTileAuthErrors()
     manualRetryRef.current = false
+    setRetryingMapbox(false)
     setSportIsMapbox(next === 'sport' ? sportStyleIsMapbox() : false)
     const map = mapRef.current
     if (map) map.setStyle(styleFor(next))
@@ -880,9 +925,11 @@ export default function MapView({
   // completa no cabe: con altura < 300 px se esconden zoom y 2D/3D
   // (el mapa se mueve con gestos) y quedan brújula (58 px), píldora,
   // Ubicación y (i): ~180 px, sin recortar nada ni pisar la fila de
-  // atribución. El mapa inmersivo y el de 320 px conservan la columna
-  // completa.
-  const compactControls = !immersive && height < 300
+  // atribución. Etapa 3 ronda 1: lo mismo en inmersivo cuando el
+  // área medida queda < 460 px (hoja media de Sesiones/Entrenar):
+  // la columna completa mide ~400 px con su desplazamiento superior
+  // y el 2D/3D salía recortado; al contraer la hoja vuelve sola.
+  const compactControls = (!immersive && height < 300) || (immersive && mapAreaH < 460)
   // Píldora de rumbo (spec §3): bearing normalizado a 0–360 y cardinal
   // de 8 puntos. La aguja rota con -bearing: con bearing 90° el norte
   // apunta a la izquierda de la pantalla, así que el signo es negativo
@@ -936,31 +983,51 @@ export default function MapView({
             </button>
           </div>
         )}
-        {/* Fondo del mapa: Deportivo (principal), Oscuro o Satélite.
-            La ayuda va en pastilla flotante DEBAJO de los fondos:
-            antes estaba abajo a la izquierda, donde la hoja inferior
-            la tapaba al expandirse. Arriba siempre queda visible y no
-            tapa el mapa ni los controles. En inmersivo toda la columna
-            baja con .pulso-map-controls-top, por debajo de la pastilla
-            flotante de Sesiones. */}
-        <div className="pulso-map-controls-top pulso-map-controls-left absolute left-2 top-2 z-10 flex flex-col gap-1.5">
-          <div className="flex gap-1.5">
-            <button type="button" onClick={() => switchBasemap('sport')} aria-label="Mapa deportivo"
-              className={`rounded-full px-2.5 py-1.5 text-xs font-black shadow-lg ${basemap === 'sport' ? 'bg-pulso text-night' : 'bg-base-100/95 text-base-content'}`}>
-              🏃 Deportivo
-            </button>
-            <button type="button" onClick={() => switchBasemap('dark')} aria-label="Mapa oscuro"
-              className={`rounded-full px-2.5 py-1.5 text-xs font-black shadow-lg ${basemap === 'dark' ? 'bg-pulso text-night' : 'bg-base-100/95 text-base-content'}`}>
-              🌙 Oscuro
-            </button>
-            <button type="button" onClick={() => switchBasemap('satellite')} aria-label="Mapa satélite"
-              className={`rounded-full px-2.5 py-1.5 text-xs font-black shadow-lg ${basemap === 'satellite' ? 'bg-pulso text-night' : 'bg-base-100/95 text-base-content'}`}>
-              🛰️ Satélite
-            </button>
+        {/* Pastilla de reintento manual de Mapbox: el reintento corre
+            en segundo plano con Liberty visible y sin ella parecía que
+            tocar el aviso no hacía nada. Ocupa el mismo hueco del
+            aviso (misma posición bottom, por encima de la fila de
+            atribución) y se quita sola al cargar Mapbox, al expirar
+            los 45 s o al cambiar de fondo. */}
+        {retryingMapbox && (
+          <div role="status"
+            className={`absolute left-1/2 z-30 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-2 rounded-full bg-night/90 px-3 py-1.5 shadow-lg ${statsCardFloating ? 'bottom-[14rem]' : showFollowBtn ? 'bottom-[7rem]' : 'bottom-[4.5rem]'}`}>
+            <span aria-hidden="true" className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+            <span className="text-[11px] font-bold text-white">Reintentando Mapbox…</span>
           </div>
-          <p className="pointer-events-none self-start rounded-full bg-night/80 px-2.5 py-1 text-[10px] font-bold text-white/80">
-            {is3d ? 'Vista 3D · gira con dos dedos' : 'Toca 3D para inclinar el mapa'}
-          </p>
+        )}
+        {/* Fondo del mapa tras el botón «Capas» (pulido 1.0.19).
+            En inmersivo toda la columna baja con
+            .pulso-map-controls-top, por debajo de la pastilla
+            flotante de Sesiones/Rutas. */}
+        <div className="pulso-map-controls-top pulso-map-controls-left absolute left-2 top-2 z-10 flex flex-col items-start gap-1.5">
+          {/* Pulido 1.0.19: un solo botón compacto «Capas» en vez de
+              los tres chips de fondo + el aviso 3D sobre el mapa
+              (Entrenar limpio, maqueta aprobada). Al tocarlo se
+              despliegan Deportivo/Oscuro/Satélite y se cierra al
+              elegir; tocar Deportivo ya elegido sigue reintentando
+              Mapbox tras un respaldo, como antes. */}
+          <button type="button" onClick={() => setShowLayers((v) => !v)}
+            aria-label="Capas del mapa" aria-expanded={showLayers}
+            className="flex h-11 items-center gap-1.5 rounded-full bg-base-100/95 px-3.5 text-xs font-black text-base-content shadow-lg">
+            <span aria-hidden="true">🗂️</span> Capas
+          </button>
+          {showLayers && (
+            <div className="flex flex-col items-start gap-1.5" role="group" aria-label="Fondo del mapa">
+              <button type="button" onClick={() => { switchBasemap('sport'); setShowLayers(false) }} aria-label="Mapa deportivo" aria-pressed={basemap === 'sport'}
+                className={`flex min-h-11 items-center rounded-full px-3.5 text-xs font-black shadow-lg ${basemap === 'sport' ? 'bg-pulso text-night' : 'bg-base-100/95 text-base-content'}`}>
+                🏃 Deportivo
+              </button>
+              <button type="button" onClick={() => { switchBasemap('dark'); setShowLayers(false) }} aria-label="Mapa oscuro" aria-pressed={basemap === 'dark'}
+                className={`flex min-h-11 items-center rounded-full px-3.5 text-xs font-black shadow-lg ${basemap === 'dark' ? 'bg-pulso text-night' : 'bg-base-100/95 text-base-content'}`}>
+                🌙 Oscuro
+              </button>
+              <button type="button" onClick={() => { switchBasemap('satellite'); setShowLayers(false) }} aria-label="Mapa satélite" aria-pressed={basemap === 'satellite'}
+                className={`flex min-h-11 items-center rounded-full px-3.5 text-xs font-black shadow-lg ${basemap === 'satellite' ? 'bg-pulso text-night' : 'bg-base-100/95 text-base-content'}`}>
+                🛰️ Satélite
+              </button>
+            </div>
+          )}
         </div>
         {/* Controles a la derecha, en columna (decisión maqueta):
             brújula de 58 px arriba, píldora de rumbo debajo
@@ -986,7 +1053,7 @@ export default function MapView({
             {bearingCardinal} · {Math.round(normBearing)}°
           </p>
           <button type="button" onClick={locateMe} disabled={(!points || points.length === 0) && !userPosition} aria-label="Centrar en mi ubicación"
-            className="flex w-[58px] flex-col items-center justify-center rounded-full bg-base-100/95 py-1.5 text-[10px] font-black leading-tight text-base-content shadow-lg disabled:opacity-40">
+            className="flex w-[58px] flex-col items-center justify-center rounded-full border border-base-300 bg-base-100 py-1.5 text-[11px] font-black leading-tight text-base-content shadow-lg disabled:opacity-80">
             <span aria-hidden="true" className="text-sm leading-none">◎</span>
             Ubicación
           </button>
@@ -994,7 +1061,7 @@ export default function MapView({
               derecha, junto a la atribución): abre la hoja de
               fuentes de datos de los mapas. */}
           <button type="button" onClick={() => setShowSources((v) => !v)} aria-label="Fuentes de datos de los mapas" aria-expanded={showSources}
-            className="flex h-9 w-9 items-center justify-center rounded-full border border-night/20 bg-[#FFF9F0] text-sm font-black text-night shadow-lg">
+            className="flex h-11 w-11 items-center justify-center rounded-full border border-base-300 bg-base-100/95 text-sm font-black text-base-content shadow-lg">
             ⓘ
           </button>
           {!compactControls && (

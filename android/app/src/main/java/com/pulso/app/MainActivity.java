@@ -1,6 +1,7 @@
 package com.pulso.app;
 
 import android.os.Bundle;
+import androidx.core.splashscreen.SplashScreen;
 import com.getcapacitor.BridgeActivity;
 
 // El plugin DeviceMusic (música local del teléfono, MediaStore) y
@@ -11,6 +12,7 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        SplashScreen.installSplashScreen(this);
         registerPlugin(DeviceMusicPlugin.class);
         registerPlugin(PulsoPermissionsPlugin.class);
         registerPlugin(StepCounterPlugin.class);

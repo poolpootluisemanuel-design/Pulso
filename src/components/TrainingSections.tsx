@@ -49,13 +49,13 @@ function TrainingSubpanel({ title, onClose, children }: { title: string; onClose
 function TrainingRow({ icon, title, subtitle, onClick }: { icon: string; title: string; subtitle: string; onClick: () => void }) {
   return (
     <li>
-      <button type="button" onClick={onClick} className="flex w-full items-center gap-3 py-3 text-left">
+      <button type="button" onClick={onClick} className="pulso-press flex min-h-11 w-full items-center gap-3 py-3 text-left">
         <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-base-200 text-xl" aria-hidden="true">{icon}</span>
         <span className="min-w-0 flex-1">
           <span className="block truncate font-bold text-base-content">{title}</span>
-          <span className="block truncate text-sm text-base-content/60">{subtitle}</span>
+          <span className="block truncate text-sm pulso-text-soft">{subtitle}</span>
         </span>
-        <span className="shrink-0 text-base-content/40" aria-hidden="true">›</span>
+        <span className="shrink-0 pulso-text-soft" aria-hidden="true">›</span>
       </button>
     </li>
   )
@@ -145,8 +145,8 @@ export default function TrainingSections({ profile, workouts, posts, onRefresh, 
     <>
       <PulsoCard>
         <div className="mb-1 flex items-center gap-2">
-          <p className="text-xs font-black uppercase tracking-wider text-base-content/60">Entrenamiento</p>
-          <span className="rounded-full bg-pulso px-2 py-0.5 text-[11px] font-black text-night">Nuevo lugar</span>
+          <p className="text-xs font-black uppercase tracking-wider pulso-text-soft">Entrenamiento</p>
+          <span className="rounded-full bg-primary px-2 py-0.5 text-[11px] font-black text-primary-content">Nuevo lugar</span>
         </div>
         <ul className="divide-y divide-base-300">
           <TrainingRow
@@ -258,15 +258,15 @@ export default function TrainingSections({ profile, workouts, posts, onRefresh, 
                     <div className="flex items-start justify-between gap-2">
                       <button type="button" className="flex-1 text-left" onClick={() => setOpenDetail(openDetail === w.id ? null : w.id)} title="Ver detalle">
                         <p className="font-bold text-base-content">{w.sport} · {formatDate(w.date)}</p>
-                        <p className="text-sm text-base-content/70">{w.duration_min} min{w.distance_km ? ` · ${w.distance_km} km · ${paceMinKm(w.distance_km, w.duration_min)}` : ''}{w.steps ? ` · 👣 ${w.steps.toLocaleString('es-MX')} pasos` : ''}</p>
-                        <p className="text-xs font-semibold text-primary">{openDetail === w.id ? 'Ocultar detalle' : 'Ver detalle'}</p>
+                        <p className="text-sm pulso-text-soft">{w.duration_min} min{w.distance_km ? ` · ${w.distance_km} km · ${paceMinKm(w.distance_km, w.duration_min)}` : ''}{w.steps ? ` · 👣 ${w.steps.toLocaleString('es-MX')} pasos` : ''}</p>
+                        <p className="text-xs font-semibold pulso-primary-text">{openDetail === w.id ? 'Ocultar detalle' : 'Ver detalle'}</p>
                       </button>
-                      <button type="button" className="shrink-0 text-sm text-error underline" onClick={async () => { await deleteWorkout(w.id); onRefresh() }}>Borrar</button>
+                      <button type="button" className="flex min-h-11 shrink-0 items-center px-2 text-sm font-semibold text-error underline" onClick={async () => { await deleteWorkout(w.id); onRefresh() }}>Borrar</button>
                     </div>
                     {openDetail === w.id && (
                       <div className="mt-2 space-y-2">
                         <WorkoutPostCard sport={w.sport} distanceKm={w.distance_km} durationMin={w.duration_min} steps={w.steps} route={w.route} />
-                        {userNotes && <p className="text-sm text-base-content/70">{userNotes}</p>}
+                        {userNotes && <p className="text-sm pulso-text-soft">{userNotes}</p>}
                         {published ? (
                           <p className="alert alert-success py-2 text-sm font-semibold">
                             Publicado en Comunidad{publishedNote ? ` · «${publishedNote}»` : ''}
@@ -285,7 +285,7 @@ export default function TrainingSections({ profile, workouts, posts, onRefresh, 
           {/* Importar entrenamientos (GPX/TCX o del reloj): colapsado al
               final del historial — es de uso ocasional. */}
           <details className="rounded-box bg-base-200 p-4 shadow-xs">
-            <summary className="cursor-pointer font-bold text-base-content">⋯ Más opciones: importar entrenamientos</summary>
+            <summary className="flex min-h-11 cursor-pointer items-center font-bold text-base-content">⋯ Más opciones: importar entrenamientos</summary>
             <div className="mt-3 space-y-4">
               {/* Importar desde Strava / Garmin / Google Fit: el archivo se lee
                   en el teléfono, se muestra una vista previa y se guarda como

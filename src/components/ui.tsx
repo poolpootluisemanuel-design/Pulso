@@ -1,5 +1,19 @@
 import type { ReactNode } from 'react'
 
+/* Etapa 0: tema global único (claro marfil / oscuro deportivo).
+   App es dueño del estado; Train y la cabecera usan este mismo
+   interruptor, sin lógica duplicada ni tema isla en Entrenar. */
+export function ThemeToggle({ dark, onToggle }: { dark: boolean; onToggle: () => void }) {
+  return (
+    <button type="button" onClick={onToggle} aria-pressed={dark}
+      aria-label={dark ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
+      title={dark ? 'Tema claro' : 'Tema oscuro'}
+      className="pulso-press flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-base-200 text-base text-base-content select-none">
+      <span aria-hidden="true">{dark ? '☀️' : '🌙'}</span>
+    </button>
+  )
+}
+
 // Fase 1 (spec §3.3): ui.tsx es el punto de migración. `PulsoCard`
 // y `PulsoBtn` son RENOMBRES de `Card` y `Btn` (no alias nuevos):
 // todos los call sites se actualizaron en esta fase. `Btn` pasa a
@@ -17,7 +31,7 @@ export function PulsoCard({ children, className = '' }: { children: ReactNode; c
   // siempre y el borde claro solo va en las tarjetas del tema.
   const hasBg = /bg-(night|coral|pulso|teal)/.test(className)
   return (
-    <div className={`card rounded-3xl p-4 text-base-content shadow-md ${hasBg ? 'border-transparent' : 'border border-base-300 bg-base-100'} ${className}`}>
+    <div className={`card pulso-card-shadow rounded-3xl p-4 text-base-content ${hasBg ? 'border-transparent' : 'border border-base-300 bg-base-100'} ${className}`}>
       {children}
     </div>
   )
@@ -49,17 +63,16 @@ export function PulsoBtn({
 }) {
   return (
     <button type={type} onClick={onClick} disabled={disabled}
-      className={`pulso-press btn ${btnVariantCls[variant]} ${btnSizeCls[size]} rounded-full font-bold disabled:opacity-50 ${className}`}>
+      className={`pulso-press btn ${btnVariantCls[variant]} ${btnSizeCls[size]} min-h-11 rounded-full font-bold disabled:opacity-50 ${className}`}>
       {children}
     </button>
   )
 }
 
 export function Tag({ children }: { children: ReactNode }) {
-  // T2.2: antes bg-teal/15 + text-teal-dark (#7E57A8) daba 2.50:1 en
-  // Entrenar oscuro. Ahora fondo y texto del tema: text-base-content/70
-  // mide 5.35:1 en claro y 7.12:1 en oscuro (medido por /diseñador).
-  return <span className="rounded-full bg-base-200 px-2.5 py-0.5 text-xs font-bold text-base-content/70">{children}</span>
+  // Fondo y texto del tema global: text-base-content/70 mide
+  // 5.35:1 en claro y 7.12:1 en oscuro (medido por /diseñador).
+  return <span className="rounded-full bg-base-200 px-2.5 py-0.5 text-xs font-bold pulso-text-soft">{children}</span>
 }
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -79,7 +92,7 @@ export const inputCls = 'input w-full bg-base-100 text-base-content'
 export const selectCls = 'select w-full bg-base-100 text-base-content'
 
 export function Empty({ text }: { text: string }) {
-  return <p className="py-6 text-center text-sm text-base-content/70">{text}</p>
+  return <p className="rounded-3xl bg-base-200 px-4 py-8 text-center text-sm font-semibold pulso-text-soft">{text}</p>
 }
 
 // Segmented (spec §3.3.3, nuevo en Fase 1): el patrón de tabs
@@ -99,7 +112,7 @@ export function Segmented<T extends string>({
     <div className={`flex gap-2 rounded-full bg-base-200 p-1 ${className}`} role="tablist">
       {options.map((o) => (
         <button key={o.id} type="button" role="tab" aria-selected={value === o.id} onClick={() => onChange(o.id)}
-          className={`pulso-press flex-1 rounded-full py-2 text-sm font-bold ${value === o.id ? 'bg-neutral text-white shadow-md' : 'text-base-content/70'}`}>
+          className={`pulso-press flex min-h-11 flex-1 items-center justify-center rounded-full py-2 text-sm font-bold ${value === o.id ? 'bg-neutral text-neutral-content shadow-md' : 'pulso-text-soft'}`}>
           {o.label}
         </button>
       ))}
@@ -117,10 +130,14 @@ export function StatRow({ items, className = '' }: {
   return (
     <div className={`stats stats-horizontal w-full bg-base-200 shadow-xs ${className}`}>
       {items.map((it) => (
-        <div key={it.label} className="stat place-items-center px-3 py-3 text-center">
-          <div className="stat-title text-[11px] font-bold uppercase tracking-wider">{it.label}</div>
-          <div className="stat-value text-2xl font-extrabold tabular-nums">
-            {it.value}{it.unit ? <span className="stat-desc ml-1">{it.unit}</span> : null}
+        <div key={it.label} className="stat min-w-0 place-items-center px-1 py-3 text-center">
+          {/* pulso-text-soft fuerza AA: el 60% de DaisyUI daba
+              3.63:1 en claro. Etiqueta a 10px sin tracking ancho
+              para que «ENTRENAMIENTOS» quepa a 360px sin desbordar;
+              truncate es solo red de seguridad. */}
+          <div className="stat-title max-w-full truncate text-[10px] font-bold uppercase tracking-[0.02em] pulso-text-soft">{it.label}</div>
+          <div className="stat-value text-[length:var(--pulso-text-stat)] font-extrabold tabular-nums">
+            {it.value}{it.unit ? <span className="stat-desc ml-1 pulso-text-soft">{it.unit}</span> : null}
           </div>
         </div>
       ))}
@@ -171,7 +188,7 @@ export function AlertBanner({
 // (título de sección text-lg font-bold), en vez de repetir
 // `text-lg font-black text-night` en cada pantalla.
 export function SectionTitle({ children, className = '' }: { children: ReactNode; className?: string }) {
-  return <h3 className={`text-lg font-bold text-base-content ${className}`}>{children}</h3>
+  return <h3 className={`text-lg font-black tracking-tight text-base-content ${className}`}>{children}</h3>
 }
 
 // ChipToggle (spec §3.3.11, enmienda 2026-12-01, Fase 4): chip de
@@ -190,10 +207,10 @@ export function ChipToggle({
   size?: 'md' | 'sm'
   className?: string
 }) {
-  const sizeCls = size === 'sm' ? 'px-2.5 py-1 text-xs font-bold' : 'px-3 py-1.5 text-sm font-semibold'
+  const sizeCls = size === 'sm' ? 'min-h-11 px-3 py-1 text-xs font-bold' : 'min-h-11 px-4 py-1.5 text-sm font-semibold'
   return (
     <button type="button" aria-pressed={selected} onClick={onClick}
-      className={`pulso-press rounded-full border ${sizeCls} ${selected ? 'border-primary bg-primary/15 text-base-content' : 'border-base-300 bg-base-100 text-base-content/70'} ${className}`}>
+      className={`pulso-press rounded-full border ${sizeCls} ${selected ? 'border-primary bg-primary/15 text-base-content' : 'border-base-300 bg-base-100 pulso-text-soft'} ${className}`}>
       {children}
     </button>
   )

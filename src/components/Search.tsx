@@ -69,7 +69,7 @@ export default function Search({ profiles, meId, posts, backButtonRef, gpsActive
           </select>
         </div>
         {(sport || level || zone || day) && (
-          <button className="mt-2 text-sm text-base-content/70 underline" onClick={() => { setSport(''); setLevel(''); setZone(''); setDay('') }}>
+          <button className="mt-2 inline-flex min-h-11 items-center text-sm pulso-text-soft underline" onClick={() => { setSport(''); setLevel(''); setZone(''); setDay('') }}>
             Limpiar filtros
           </button>
         )}
@@ -88,11 +88,11 @@ export default function Search({ profiles, meId, posts, backButtonRef, gpsActive
                 <Avatar name={p.name} size={48} />
                 <div className="min-w-0 flex-1">
                   <p className="font-bold text-base-content">{p.name}{p.beginner ? ' · 🌱 Principiante' : ''}</p>
-                  <p className="truncate text-sm text-base-content/70">{p.zone}{p.bio ? ` · ${p.bio}` : ''}</p>
+                  <p className="truncate text-sm pulso-text-soft">{p.zone}{p.bio ? ` · ${p.bio}` : ''}</p>
                   <div className="mt-1 flex flex-wrap gap-1">
                     {p.sports.map((s) => <Tag key={s.sport}>{s.sport} · {s.level}</Tag>)}
                   </div>
-                  {p.availability.length > 0 && <p className="mt-1 text-xs text-base-content/60">Disponible: {p.availability.join(', ')}</p>}
+                  {p.availability.length > 0 && <p className="mt-1 text-xs pulso-text-soft">Disponible: {p.availability.join(', ')}</p>}
                 </div>
                 <span className="shrink-0 text-lg text-base-content/40">›</span>
               </button>

@@ -19,6 +19,7 @@ export default function PublishWorkoutCard({ workout, onPublish, onClose }: {
   onClose: () => void
 }) {
   const [note, setNote] = useState('')
+  const [showDetail, setShowDetail] = useState(false)
   return (
     <PulsoCard>
       <p className="text-lg font-black text-base-content">Tu recorrido</p>
@@ -38,9 +39,13 @@ export default function PublishWorkoutCard({ workout, onPublish, onClose }: {
       />
       <div className="mt-3 rounded-box bg-base-200 p-3">
         <p className="font-bold text-base-content">¿Compartes la ruta que acabas de hacer?</p>
-        <p className="mt-1 text-sm text-base-content/70">
-          {SHARE_PRIVACY_TEXT_RECORDED}
+        <p className="pulso-text-soft mt-1 text-sm">
+          Se comparte tu ruta recortada, distancia, deporte, duración y pasos, con tu nombre y la fecha.
         </p>
+        <button type="button" className="min-h-[44px] text-sm font-bold text-primary underline" aria-expanded={showDetail} onClick={() => setShowDetail((v) => !v)}>
+          {showDetail ? 'Ver menos' : 'Ver qué se comparte'}
+        </button>
+        {showDetail && <p className="pulso-text-soft text-sm">{SHARE_PRIVACY_TEXT_RECORDED}</p>}
         <div className="mt-3 flex gap-2">
           <button type="button" className="btn flex-1" onClick={() => onPublish(note, 'solo')}>
             Solo para mí
@@ -50,7 +55,7 @@ export default function PublishWorkoutCard({ workout, onPublish, onClose }: {
           </PulsoBtn>
         </div>
       </div>
-      <button type="button" className="mt-2 w-full py-1 text-sm font-bold text-base-content/70 underline" onClick={onClose}>
+      <button type="button" className="pulso-text-soft mt-1 min-h-[44px] w-full text-sm font-bold underline" onClick={onClose}>
         Ahora no
       </button>
     </PulsoCard>

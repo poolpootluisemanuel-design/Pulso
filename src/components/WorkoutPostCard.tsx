@@ -23,28 +23,28 @@ export default function WorkoutPostCard({ sport, distanceKm, durationMin, steps,
       <div className="grid grid-cols-3 gap-2 text-center">
         <div className="rounded-xl bg-base-200 p-2">
           <p className="whitespace-nowrap text-lg font-black tabular-nums text-base-content">
-            {distanceKm != null ? distanceKm : '—'} <span className="text-xs font-bold text-base-content/70">km</span>
+            {distanceKm != null ? distanceKm : '—'} <span className="text-xs font-bold pulso-text-soft">km</span>
           </p>
-          <p className="text-xs text-base-content/70">Distancia</p>
+          <p className="text-xs pulso-text-soft">Distancia</p>
         </div>
         <div className="rounded-xl bg-base-200 p-2">
           <p className="whitespace-nowrap text-lg font-black tabular-nums text-base-content">
-            {durationMin} <span className="text-xs font-bold text-base-content/70">min</span>
+            {durationMin} <span className="text-xs font-bold pulso-text-soft">min</span>
           </p>
-          <p className="text-xs text-base-content/70">Tiempo</p>
+          <p className="text-xs pulso-text-soft">Tiempo</p>
         </div>
         <div className="rounded-xl bg-base-200 p-2">
           <p className="whitespace-nowrap text-lg font-black text-base-content">
             {sport === 'Ciclismo' ? (
-              <>{speedValue} <span className="text-xs font-bold text-base-content/70">km/h</span></>
+              <>{speedValue} <span className="text-xs font-bold pulso-text-soft">km/h</span></>
             ) : paceValue === '—' ? '—' : (
-              <>{paceValue} <span className="text-xs font-bold text-base-content/70">min/km</span></>
+              <>{paceValue} <span className="text-xs font-bold pulso-text-soft">min/km</span></>
             )}
           </p>
-          <p className="text-xs text-base-content/70">{sport === 'Ciclismo' ? 'Velocidad' : 'Ritmo'}</p>
+          <p className="text-xs pulso-text-soft">{sport === 'Ciclismo' ? 'Velocidad' : 'Ritmo'}</p>
         </div>
       </div>
-      {steps ? <p className="text-center text-sm text-base-content/70">👣 {steps.toLocaleString('es-MX')} pasos</p> : null}
+      {steps ? <p className="text-center text-sm pulso-text-soft">👣 {steps.toLocaleString('es-MX')} pasos</p> : null}
       {note && <p className="text-base-content">{note}</p>}
     </div>
   )

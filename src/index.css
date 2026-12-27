@@ -9,16 +9,10 @@
   themes: false;
 }
 
-/* Tema por defecto fuera de Entrenar (T2.2, alineado en Fase 1 a
-   los valores de `pulso`, spec §3.1 / D1 marfil): se aplica en :root
-   (sin data-theme) y es CLARO siempre, no sigue al sistema. Antes
-   era base-100 BLANCA; ahora es marfil #FFF9F0 como `pulso`, para
-   que no haya dos claros distintos. Dentro de Entrenar manda
-   data-theme="pulso" / "pulso-dark" (Train.tsx), que tiene más
-   especificidad que :where(:root), así que el tema oscuro de
-   Entrenar sigue intacto. `pulso-app` se conserva como tema por
-   defecto alineado (lo usan las pantallas que se renderizan antes
-   de que App ponga data-theme="pulso" en su raíz). */
+/* Tema por defecto `pulso-app` (claro marfil, alineado a `pulso`):
+   solo cubre el instante antes de que App ponga el tema global
+   (data-theme="pulso" / "pulso-dark") en su raíz y en <html>.
+   El tema es global único (etapa 0); ya no hay tema isla. */
 @plugin "daisyui/theme" {
   name: "pulso-app";
   default: true;
@@ -28,7 +22,7 @@
   --color-base-200: #FFF3E2;
   --color-base-300: #FFE3CB;
   --color-base-content: #3A2E35;
-  --color-primary: #E56B8C;
+  --color-primary: #D6336C;
   --color-primary-content: #FFFFFF;
   --color-secondary: #B07CC6;
   /* Fase 1 (spec §8 riesgo 1): texto OSCURO sobre lila. Con blanco
@@ -45,29 +39,27 @@
   --color-success-content: #1E3315;
   --color-warning: #F5A65B;
   --color-warning-content: #4A2E12;
-  --color-error: #E05252;
+  --color-error: #C0392B; /* = --pulso-error; blanco encima 5.20:1 AA */
   --color-error-content: #FFFFFF;
   --radius-selector: 1rem;
   --radius-field: 0.75rem;
   --radius-box: 1.25rem;
 }
 
-/* Temas PULSO para DaisyUI 5 (T2, copiados exactos de la maqueta
-   `pulso-entrenar-maqueta-tailwind-daisyui`): paleta cálida pastel
-   de Luis — marfil #FFF9F0, rosa #F2A7B8, lila #D9B8E6,
-   albaricoque #FFD9B8, menta #CDE8C5. Fase 1: `pulso` es el tema
-   global (App.tsx pone data-theme="pulso" en su raíz); el
-   contenedor de Train conserva su propio data-theme="pulso" /
-   "pulso-dark" (Train.tsx) y por eso su interruptor sigue
-   funcionando solo dentro de Entrenar. Los componentes DaisyUI
-   (btn, stats, badge, toggle, alert...) leen estas variables. */
+/* Temas PULSO para DaisyUI 5: paleta cálida pastel de Luis —
+   marfil #FFF9F0, rosa #F2A7B8, lila #D9B8E6, albaricoque
+   #FFD9B8, menta #CDE8C5. Etapa 0: tema global único, App pone
+   data-theme="pulso" / "pulso-dark" en su raíz y en <html>; el
+   interruptor de Entrenar alterna el mismo tema global. Los
+   componentes DaisyUI (btn, stats, badge, toggle, alert...)
+   leen estas variables. */
 @plugin "daisyui/theme" {
   name: "pulso";
   --color-base-100: #FFF9F0;
   --color-base-200: #FFF3E2;
   --color-base-300: #FFE3CB;
   --color-base-content: #3A2E35;
-  --color-primary: #E56B8C;
+  --color-primary: #D6336C;
   --color-primary-content: #FFFFFF;
   --color-secondary: #B07CC6;
   /* Fase 1 (spec §8 riesgo 1): texto OSCURO sobre lila, igual que
@@ -84,7 +76,7 @@
   --color-success-content: #1E3315;
   --color-warning: #F5A65B;
   --color-warning-content: #4A2E12;
-  --color-error: #E05252;
+  --color-error: #C0392B; /* = --pulso-error; blanco encima 5.20:1 AA */
   --color-error-content: #FFFFFF;
   --radius-selector: 1rem;
   --radius-field: 0.75rem;
@@ -92,12 +84,12 @@
 }
 @plugin "daisyui/theme" {
   name: "pulso-dark";
-  --color-base-100: #241C22;
-  --color-base-200: #2E242C;
-  --color-base-300: #3B2E38;
+  --color-base-100: #1E141D;
+  --color-base-200: #2A1E29;
+  --color-base-300: #3A2A38;
   --color-base-content: #F7EDE4;
-  --color-primary: #F2A7B8;
-  --color-primary-content: #3A1420;
+  --color-primary: #F06292;
+  --color-primary-content: #2B1A24;
   --color-secondary: #D9B8E6;
   --color-secondary-content: #2E1A3D;
   --color-accent: #FFD9B8;
@@ -116,8 +108,8 @@
   --radius-field: 0.75rem;
   --radius-box: 1.25rem;
 }
-/* color-scheme del navegador (scrollbars, controles nativos) según
-   el tema de Entrenar. */
+/* color-scheme del navegador (scrollbars, controles nativos)
+   según el tema global. */
 [data-theme="pulso"] { color-scheme: light; }
 [data-theme="pulso-dark"] { color-scheme: dark; }
 
@@ -155,7 +147,7 @@
   --shadow-card: 0 10px 30px rgba(74, 46, 40, 0.08);
 }
 
-body { background: #FFF9F0; color: #4A2E28; }
+body { background: var(--pulso-bg, #FFF9F0); color: var(--pulso-text, #3A2E35); }
 /* Sora para números y títulos de Grabar (maqueta): si no hay
    internet, cae a system-ui sin romper nada. */
 .font-sora { font-family: 'Sora', system-ui, "Segoe UI", Roboto, sans-serif; }
@@ -171,7 +163,12 @@ input, select, textarea { font-size: 16px; }
    navegación y el texto final de cada pestaña. */
 :root {
   --pulso-nav-h: 64px;
-  --pulso-music-h: 64px;
+  /* Altura real de la mini-barra con SeekBar (título + estado +
+     barra de progreso + tiempos ≈ 88 px), no 64: con 64 el dock
+     tapaba el último renglón de las listas (capturas de Luis,
+     pulido 1.0.19). App.tsx la mide en vivo y la ajusta; esto es
+     solo el respaldo antes de medir. */
+  --pulso-music-h: 88px;
   --pulso-gps-h: 52px;
 }
 /* Encabezado: nunca debajo de la barra de estado del teléfono. */
@@ -185,6 +182,16 @@ input, select, textarea { font-size: 16px; }
    nav + música + GPS. */
 .pulso-main { padding-bottom: calc(var(--pulso-nav-h) + var(--pulso-music-h) + env(safe-area-inset-bottom, 0px) + 24px); }
 .pulso-main-gps { padding-bottom: calc(var(--pulso-nav-h) + var(--pulso-music-h) + var(--pulso-gps-h) + env(safe-area-inset-bottom, 0px) + 24px); }
+/* Etapa 1: con la barrita «Grabando» visible, el scroll reserva su
+   alto (nav + dock + barrita) para que no tape el contenido al
+   desplazar; el padding de .pulso-main-gps ya reserva el final. */
+html:has(.pulso-main-gps) { scroll-padding-bottom: calc(var(--pulso-nav-h) + var(--pulso-music-h) + var(--pulso-gps-h) + env(safe-area-inset-bottom, 0px) + 24px); }
+/* Scroll interno de las hojas de mapa (Rutas, Entrenar, Sesiones):
+   respiro fijo al final. El dock ya lo reserva el contenedor
+   inmersivo (bottom = nav + música), así que aquí NO se vuelve a
+   sumar su altura o queda un hueco blanco doble (diseñador,
+   pulido 1.0.19). */
+.pulso-sheet-scroll { padding-bottom: 24px; }
 /* Muelle de música: siempre encima de la navegación, nunca sobre ella. */
 .pulso-music-dock { bottom: calc(var(--pulso-nav-h) + env(safe-area-inset-bottom, 0px)); }
 /* Hoja del reproductor: su altura se mide contra el borde inferior
@@ -228,12 +235,12 @@ input, select, textarea { font-size: 16px; }
    el logo de Mapbox y «Improve this map» van junto a la atribución
    de MapLibre, abajo a la derecha; la tarjetita de fuentes usa la
    paleta PULSO (marfil/rosa) como el resto de tarjetas. */
-.pulso-map .pulso-mapbox-badge { background: rgba(255,249,240,.95); color: #0A1B2E; border: 1px solid rgba(10,27,46,.2); }
+.pulso-map .pulso-mapbox-badge { background: var(--pulso-surface, #FFF9F0); color: var(--pulso-text, #3A2E35); border: 1px solid var(--pulso-border, #FFE3CB); }
 /* Enlaces del badge y de la hoja de fuentes en #B03A5C (5.56:1 sobre
    marfil, AA): el #D14D72 daba 4.0:1 a 10-11 px. El rosa #D14D72 se
    conserva para la ruta y los botones (ver lib/mapStyle.ts). */
 .pulso-map .pulso-mapbox-badge a { color: #B03A5C; }
-.pulso-map-sources { background: #FFF9F0; color: #0A1B2E; }
+.pulso-map-sources { background: var(--pulso-surface, #FFF9F0); color: var(--pulso-text, #3A2E35); }
 .pulso-map-sources a { color: #B03A5C; }
 .pulso-map .maplibregl-popup-content { background: #0A1B2E; color: #fff; border-radius: 12px; padding: 10px 12px; box-shadow: 0 4px 16px rgba(10,27,46,.5); }
 .pulso-map .maplibregl-popup-tip { border-top-color: #0A1B2E; }
@@ -284,7 +291,7 @@ input, select, textarea { font-size: 16px; }
   position: fixed; left: 0; right: 0; top: 0; z-index: 30;
   display: flex; flex-direction: column;
   bottom: calc(var(--pulso-nav-h) + var(--pulso-music-h) + env(safe-area-inset-bottom, 0px));
-  background: #EFEAE2;
+  background: var(--pulso-bg, #FFF9F0);
 }
 .pulso-map-immersive-gps {
   bottom: calc(var(--pulso-nav-h) + var(--pulso-music-h) + var(--pulso-gps-h) + env(safe-area-inset-bottom, 0px));
@@ -301,5 +308,228 @@ input, select, textarea { font-size: 16px; }
    fondo. Solo la columna IZQUIERDA baja a 96 px para librarla; la
    columna derecha (+/−/Ubicación/2D/Girar) se queda a 58 px. La
    etiqueta de zona NO lleva nowrap (desbordaría en pantallas
-   angostas). */
-.pulso-map-immersive .pulso-map-controls-left { top: calc(env(safe-area-inset-top, 0px) + 96px); }
+   angostas). z-index 25: su desplegable de fondos queda sobre la
+   hoja superior de Sesiones (z-20, desde +140 px). */
+.pulso-map-immersive .pulso-map-controls-left { top: calc(env(safe-area-inset-top, 0px) + 96px); z-index: 25; }
+
+/* Cuenta atrás al grabar y celebración al guardar (spec
+   2026-12-27, maqueta aprobada): fondo oscuro rosado PULSO,
+   número que crece, ruta que se dibuja y confeti ligero.
+   Solo transform/opacity y stroke: no mueve el layout. */
+.pulso-countdown {
+  background: radial-gradient(circle at 50% 38%, #6d2a52, #24101d 72%);
+}
+.pulso-celebrate {
+  background: radial-gradient(circle at 50% 30%, #7a2b58, #24101d 74%);
+  overflow: hidden;
+}
+@keyframes pulso-countdown-zoom {
+  0% { transform: scale(.55); opacity: 0; }
+  35% { transform: scale(1.08); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+.pulso-countdown-num {
+  text-shadow: 0 12px 44px rgba(240, 98, 146, .65);
+  animation: pulso-countdown-zoom .68s ease both;
+}
+.pulso-celebrate-route path {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: pulso-celebrate-draw 1.5s ease forwards;
+}
+@keyframes pulso-celebrate-draw {
+  to { stroke-dashoffset: 0; }
+}
+.pulso-confetti {
+  position: absolute; inset: 0; pointer-events: none; overflow: hidden;
+}
+.pulso-confetti i {
+  position: absolute; top: -24px; width: 8px; height: 12px;
+  border-radius: 3px; opacity: .9;
+  animation: pulso-confetti-fall 2.4s ease-in infinite;
+}
+@keyframes pulso-confetti-fall {
+  0% { transform: translateY(-30px) rotate(0); }
+  100% { transform: translateY(105vh) rotate(540deg); }
+}
+/* Movimiento reducido: sin zoom, sin dibujo y sin confeti. La
+   cuenta atrás y la celebración además no se muestran (lo decide
+   GpsTracker con matchMedia); esto es la red de seguridad CSS. */
+@media (prefers-reduced-motion: reduce) {
+  .pulso-countdown-num,
+  .pulso-celebrate-route path,
+  .pulso-confetti i {
+    animation: none;
+  }
+  .pulso-celebrate-route path { stroke-dashoffset: 0; }
+  .pulso-confetti { display: none; }
+}
+
+/* Maqueta final Fase 1 (2026-12-27): carrusel de medallas, lista
+   desplegable sobre el mapa de Sesiones y hoja de distancia.
+   Componentes propios con la paleta PULSO. */
+.pulso-medal-disc {
+  width: 104px; height: 104px; margin: 4px auto; border-radius: 9999px;
+  display: flex; align-items: center; justify-content: center;
+  /* Texto noche sobre el degradado amarillo/rosa: el blanco no
+     contrastaba (1.44–3.06:1, compuerta diseñador ronda 1). */
+  font-size: 15px; font-weight: 900; color: #2B1A24;
+  /* Tokens de ambos temas (etapa 4): centro albaricoque donde va
+     el texto oscuro, borde primario; en oscuro el albaricoque es
+     claro y el primario rosa vivo, sin colores claros fijos. */
+  background: radial-gradient(circle at 35% 30%, var(--pulso-apricot, #FFD9B8), var(--pulso-primary, #D6336C) 72%);
+  border: 5px solid var(--pulso-surface, #fff); box-shadow: var(--pulso-shadow, 0 6px 18px rgba(240, 98, 146, .45));
+}
+.pulso-medal-disc-lock {
+  color: var(--pulso-text, #3A2E35);
+  background: radial-gradient(circle at 35% 30%, var(--pulso-surface-2, #FFF3E2), var(--pulso-text-soft, #8E7A8C) 78%);
+  box-shadow: none; font-size: 13px;
+}
+.pulso-medal-bar { transition: width .35s ease; }
+.pulso-top-sheet { animation: pulso-top-sheet-in .25s ease both; }
+/* En inmersivo la hoja superior baja a +140 px (no tapar brújula
+   ni «Capas»): abierta, su lista se acota para no invadir la hoja
+   inferior colapsada (76 px) ni el dock/pestañas y dejar mapa
+   visible debajo (cuenta: 140 + cabecera ~68 + 76 + nav 64 +
+   música 88 + 48 de mapa = 484). Fuera de inmersivo sigue 45vh. */
+.pulso-map-immersive .pulso-top-sheet-list {
+  max-height: min(45vh, calc(100dvh - env(safe-area-inset-top, 0px) - 484px));
+}
+@keyframes pulso-top-sheet-in {
+  from { transform: translateY(-8px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+.pulso-distance-sheet { animation: pulso-distance-sheet-in .25s ease both; }
+@keyframes pulso-distance-sheet-in {
+  from { transform: translateY(24px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pulso-medal-bar { transition: none; }
+  .pulso-top-sheet, .pulso-distance-sheet { animation: none; }
+}
+
+/* Etapa 0 rediseño real (2026-12-27): tokens únicos de ambos temas.
+   Claro marfil y oscuro deportivo ciruela/noche, identidad PULSO.
+   Las pantallas usan estos tokens vía DaisyUI (base/primary/…) y
+   los componentes de ui.tsx; nada de colores claros fijos en la
+   cáscara global. Contraste AA: texto principal claro 12.37:1,
+   oscuro 15.51:1; botón primario claro blanco/#D6336C 4.62:1,
+   oscuro #2B1A24/#F06292 5.38:1; error claro blanco/#C0392B
+   5.20:1. OJO: --pulso-lila/apricot/mint son relleno/decoración,
+   NO texto sobre claro (no pasan AA); para texto suave usar
+   --pulso-text-soft. Barras pasadas de gráfica (--pulso-chart-past):
+   lila sólido en claro 3.07:1 sobre marfil, atenuado en oscuro
+   4.21:1, siempre por debajo de la semana actual rosa. */
+[data-theme="pulso"], :root {
+  --pulso-bg: #FFF9F0; --pulso-surface: #FFFFFF; --pulso-surface-2: #FFF3E2;
+  --pulso-elevated: #FFFFFF; --pulso-text: #3A2E35; --pulso-text-soft: #5C4A54;
+  --pulso-border: #FFE3CB; --pulso-primary: #D6336C; --pulso-on-primary: #FFFFFF;
+  /* Rosa como TEXTO sobre claro: #D6336C da 4.21:1 sobre base-200;
+     este tono oscuro pasa AA (≥5:1) sin cambiar el botón primario. */
+  --pulso-primary-text: #B03A5C;
+  --pulso-lila: #B07CC6; --pulso-apricot: #F5A65B; --pulso-mint: #7CB86B;
+  --pulso-chart-past: #B07CC6;
+  --pulso-success: #4C7A3F; --pulso-error: #C0392B;
+  --pulso-dock: #3A241E; --pulso-dock-text: #FFF3E8; --pulso-dock-soft: rgba(255,243,232,.72);
+  --pulso-shadow: 0 10px 30px rgba(74,46,40,.10);
+  --pulso-radius-card: 1.5rem; --pulso-radius-sheet: 1.75rem; --pulso-radius-pill: 999px;
+  --pulso-space: 1rem; --pulso-text-stat: 1.75rem; --pulso-text-title: 1.5rem;
+}
+[data-theme="pulso-dark"] {
+  --pulso-bg: #1E141D; --pulso-surface: #2A1E29; --pulso-surface-2: #342634;
+  --pulso-elevated: #3A2A38; --pulso-text: #F7EDE4; --pulso-text-soft: #CBB8C6;
+  --pulso-border: #4A3648; --pulso-primary: #F06292; --pulso-on-primary: #2B1A24;
+  --pulso-primary-text: #F06292;
+  --pulso-lila: #D9B8E6; --pulso-apricot: #FFD9B8; --pulso-mint: #A9D69B;
+  --pulso-chart-past: #8A7391;
+  --pulso-success: #A9D69B; --pulso-error: #F08A8A;
+  --pulso-dock: #120B12; --pulso-dock-text: #FFF3E8; --pulso-dock-soft: rgba(255,243,232,.72);
+  --pulso-shadow: 0 10px 30px rgba(0,0,0,.45);
+}
+.pulso-text-soft { color: var(--pulso-text-soft); }
+.pulso-primary-text { color: var(--pulso-primary-text); }
+.pulso-dock { background: var(--pulso-dock); color: var(--pulso-dock-text); box-shadow: var(--pulso-shadow); }
+.pulso-dock-soft { color: var(--pulso-dock-soft); }
+.pulso-card-shadow { box-shadow: var(--pulso-shadow); }
+@media (prefers-reduced-motion: reduce) {
+  .pulso-press, .pulso-map button { transition: none; }
+  .pulso-press:active, .pulso-map button:active { transform: none; }
+  .pulso-tab-in { animation: none; }
+}
+
+/* Etapa 3: interruptor «Que se me vea» visible en claro (el toggle
+   DaisyUI apagado era blanco sobre crema en captura de Luis).
+   Pista con borde y fondo de tokens en ambos temas. */
+.pulso-live-toggle {
+  appearance: none; -webkit-appearance: none; cursor: pointer; flex-shrink: 0;
+  width: 52px; height: 32px; border-radius: 999px; position: relative;
+  border: 2px solid var(--pulso-text-soft);
+  background: var(--pulso-surface-2);
+  transition: background .2s ease, border-color .2s ease;
+}
+.pulso-live-toggle::after {
+  content: ""; position: absolute; top: 2px; left: 2px;
+  width: 24px; height: 24px; border-radius: 50%;
+  background: var(--pulso-text-soft);
+  transition: transform .2s ease, background .2s ease;
+}
+.pulso-live-toggle:checked {
+  background: var(--pulso-primary); border-color: var(--pulso-primary);
+}
+.pulso-live-toggle:checked::after {
+  transform: translateX(20px); background: var(--pulso-on-primary);
+}
+.pulso-live-toggle:focus-visible { outline: 3px solid var(--pulso-primary-text); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .pulso-live-toggle, .pulso-live-toggle::after { transition: none; }
+}
+
+/* Etapa 5: rayo gigante al dar ¡Pulso! (patrón Send a Cheer
+   adaptado a la identidad PULSO: rosa primario, texto sobre
+   primario, rayo en círculo de superficie). Breve y saltable
+   tocando; ActivityCard no lo muestra con reduced-motion y esto
+   es la red de seguridad CSS. */
+.pulso-cheer {
+  background: radial-gradient(circle at 50% 38%, color-mix(in srgb, var(--pulso-surface) 22%, var(--pulso-primary)), var(--pulso-primary) 72%);
+  color: var(--pulso-on-primary);
+  animation: pulso-cheer-in .18s ease both;
+}
+/* Subtítulo sobre pastilla sólida primario (sin aclarar): el
+   degradado aclarado bajaba el contraste en claro (3.95). */
+.pulso-cheer-sub {
+  background: var(--pulso-primary); color: var(--pulso-on-primary);
+  padding: .375rem .875rem; border-radius: 9999px;
+}
+.pulso-cheer-bolt {
+  display: flex; align-items: center; justify-content: center;
+  width: 132px; height: 132px; border-radius: 9999px;
+  background: var(--pulso-surface); font-size: 72px; line-height: 1;
+  box-shadow: var(--pulso-shadow);
+  animation: pulso-cheer-bounce .9s ease both;
+}
+@keyframes pulso-cheer-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes pulso-cheer-bounce {
+  0% { transform: scale(.4) rotate(-14deg); }
+  45% { transform: scale(1.18) rotate(6deg); }
+  70% { transform: scale(.94) rotate(-3deg); }
+  100% { transform: scale(1) rotate(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pulso-cheer, .pulso-cheer-bolt { animation: none; }
+}
+
+/* Etapa 6 pulido Android (web): tacto de app, sin rebote de
+   navegador ni resaltado azul al tocar; texto de controles no
+   seleccionable, pero publicaciones e inputs sí. */
+html, body { overscroll-behavior-y: none; }
+body { -webkit-tap-highlight-color: transparent; }
+button, .pulso-nav, .pulso-press { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+button, .pulso-nav { -webkit-user-select: none; user-select: none; }
+input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-select: text; }
+/* Transición de pestaña un poco más suave y hojas con entrada
+   consistente; reduced-motion ya las apaga arriba. */
+.pulso-tab-in { animation-duration: .2s; }
