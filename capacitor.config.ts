@@ -3,20 +3,19 @@ import type { CapacitorConfig } from '@capacitor/cli';
 // PULSO nativa (Capacitor 8): la misma web (dist) empaquetada como app
 // Android (com.pulso.app). La web sigue desplegándose en Vercel igual:
 // Capacitor solo lee dist, no cambia el build web.
-// - backgroundColor: ciruela PULSO mientras carga la app, igual que
-//   splash y barras nativas: marco neutro digno en claro y oscuro,
-//   sin destello marfil al abrir en tema oscuro.
+// - Sin backgroundColor fijo: un solo color destellaba contra el
+//   tema contrario. MainActivity tiñe la WebView según el tema del
+//   sistema (marfil/ciruela), igual que splash y barras nativas.
 // - El permiso de ubicación se pide en tiempo de ejecución; el de
 //   segundo plano se declara en android/app/src/main/AndroidManifest.xml.
 const config: CapacitorConfig = {
   appId: 'com.pulso.app',
   appName: 'PULSO',
   webDir: 'dist',
-  backgroundColor: '#1E141D',
   plugins: {
-    // Arranque sobre splash ciruela: contenido claro hasta que la
-    // web aplica el tema guardado (src/lib/theme.ts).
-    SystemBars: { style: 'DARK' },
+    // Arranque según tema del sistema hasta que la web aplica el
+    // tema guardado (src/lib/theme.ts).
+    SystemBars: { style: 'DEFAULT' },
     // Live Updates (Capgo, Fase 1) — autoalojado, modo manual:
     // la app no descarga ni aplica nada por su cuenta; el código
     // verifica después de cargar la pantalla principal (ver

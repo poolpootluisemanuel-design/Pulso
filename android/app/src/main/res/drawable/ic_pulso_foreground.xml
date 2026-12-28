@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Identidad PULSO: P con línea de pulso, degradado rosa→lila
+     saturado para que se lea en dock claro y oscuro. Vector propio:
+     el workflow copia el PNG web pálido a ic_launcher_foreground.png,
+     así que el icono adaptativo apunta aquí y no a ese PNG. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.86"
+        android:scaleY="0.86"
+        android:pivotX="54"
+        android:pivotY="54">
+    <path
+        android:pathData="M56,82 L56,27 L69,27 A15,15 0 0,1 69,57 L56,57"
+        android:strokeWidth="10.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="24"
+                android:startY="22"
+                android:endX="86"
+                android:endY="86">
+                <item android:offset="0" android:color="#E91E63" />
+                <item android:offset="0.55" android:color="#D6336C" />
+                <item android:offset="1" android:color="#9D4EDD" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:pathData="M24,63 L29,63 L36,50 L44,77 L51,43 L58,63 L72,63"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="18"
+                android:startY="43"
+                android:endX="72"
+                android:endY="77">
+                <item android:offset="0" android:color="#E91E63" />
+                <item android:offset="0.55" android:color="#D6336C" />
+                <item android:offset="1" android:color="#9D4EDD" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    </group>
+</vector>
