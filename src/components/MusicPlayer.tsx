@@ -76,7 +76,7 @@ function fmtTime(sec: number): string {
 function SeekBar({ current, total, onSeek, dark, large }: { current: number; total: number; onSeek: (frac: number) => void; dark?: boolean; large?: boolean }) {
   const pct = total > 0 ? Math.min(100, (current / total) * 100) : 0
   return (
-    <div>
+    <div className="w-full min-w-0 max-w-full overflow-hidden">
       <div
         className={`${large ? 'h-2.5' : 'h-1.5'} w-full cursor-pointer rounded-full ${dark ? 'bg-white/20' : 'bg-base-300'}`}
         onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); onSeek(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width))) }}
@@ -87,7 +87,7 @@ function SeekBar({ current, total, onSeek, dark, large }: { current: number; tot
       >
         <div className="h-full rounded-full bg-pulso" style={{ width: `${pct}%` }} />
       </div>
-      <div className={`mt-0.5 flex justify-between ${large ? 'text-sm' : 'text-[11px]'} ${dark ? 'text-white/60' : 'text-base-content/70'}`}>
+      <div className={`mt-0.5 flex justify-between ${large ? 'text-sm' : 'text-[11px] max-[359px]:hidden'} ${dark ? 'text-white/60' : 'text-base-content/70'}`}>
         <span>{fmtTime(current)}</span>
         <span>{fmtTime(total)}</span>
       </div>
@@ -569,7 +569,7 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
     <div
       ref={sheetRef}
       className={!expanded
-        ? 'pulso-dock flex items-center gap-2 rounded-2xl px-2 py-2'
+        ? 'pulso-dock flex w-full min-w-0 max-w-full items-center gap-1 overflow-hidden rounded-2xl px-2 py-2 min-[480px]:gap-2'
         : 'pulso-player-sheet overflow-y-auto rounded-t-3xl border border-base-300 bg-base-100 shadow-xl shadow-night/20 transition-transform duration-300 ease-out'}
       style={expanded ? { transform: dragging ? `translateY(${dragY}px)` : `translateY(${sheetIn ? 0 : 100}%)`, opacity: sheetIn || dragging ? 1 : 0 } : undefined}
     >
@@ -582,9 +582,9 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
           >
             {anyPlaying ? <IconPause className="h-5 w-5" /> : <IconPlay className="h-5 w-5" />}
           </button>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-bold">🎵 {miniTitle}</p>
-            <p className="pulso-dock-soft truncate text-xs">{localPlaying ? 'Sonando…' : 'En pausa'} · Música local</p>
+          <div className="min-w-0 flex-1 overflow-hidden">
+            <p className="max-w-full truncate text-sm font-bold" title={miniTitle}><span className="hidden min-[400px]:inline" aria-hidden="true">🎵 </span>{miniTitle}</p>
+            <p className="pulso-dock-soft max-w-full truncate text-xs">{localPlaying ? 'Sonando…' : 'En pausa'} · Música local</p>
             {currentLocal && (
               <SeekBar current={trackTime.current} total={trackTime.duration || (currentLocal.durationMs ? currentLocal.durationMs / 1000 : 0)} onSeek={seekLocal} dark />
             )}
@@ -593,14 +593,14 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
             <>
               <button
                 onClick={() => playLocal((localIndex - 1 + localTracks.length) % localTracks.length)}
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 max-[399px]:hidden"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10"
                 aria-label="Canción anterior"
               >
                 <IconSkipBack className="h-4 w-4" />
               </button>
               <button
                 onClick={() => playLocal((localIndex + 1) % localTracks.length)}
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 max-[399px]:hidden"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10"
                 aria-label="Siguiente canción"
               >
                 <IconSkipForward className="h-4 w-4" />

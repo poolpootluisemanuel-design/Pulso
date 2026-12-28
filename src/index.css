@@ -193,14 +193,19 @@ html:has(.pulso-main-gps) { scroll-padding-bottom: calc(var(--pulso-nav-h) + var
    pulido 1.0.19). */
 .pulso-sheet-scroll { padding-bottom: 24px; }
 /* Muelle de música: siempre encima de la navegación, nunca sobre ella. */
-.pulso-music-dock { bottom: calc(var(--pulso-nav-h) + env(safe-area-inset-bottom, 0px)); }
+.pulso-music-dock {
+  bottom: calc(var(--pulso-nav-h) + env(safe-area-inset-bottom, 0px));
+  box-sizing: border-box;
+  padding-left: max(12px, env(safe-area-inset-left, 0px));
+  padding-right: max(12px, env(safe-area-inset-right, 0px));
+}
 /* Dock escondible (pedido de Luis): la mini-barra se desliza a la
    derecha y su renglón se colapsa a 0; App mide el contenedor y la
    reserva de las listas baja de ~88 px a los 48 px de la flechita.
    MusicPlayer sigue montado (visibility, no display:none ni
    desmontaje): la canción y la cola no se pierden. */
-.pulso-music-slide { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .28s ease; }
-.pulso-music-slide-inner { min-height: 0; transition: transform .28s ease, opacity .2s ease, visibility 0s; }
+.pulso-music-slide { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr; min-width: 0; max-width: 100%; transition: grid-template-rows .28s ease; }
+.pulso-music-slide-inner { min-height: 0; min-width: 0; max-width: 100%; transition: transform .28s ease, opacity .2s ease, visibility 0s; }
 .pulso-music-slide-hidden { grid-template-rows: 0fr; }
 .pulso-music-slide-hidden .pulso-music-slide-inner {
   overflow: hidden; transform: translateX(calc(100% + 16px)); opacity: 0;
