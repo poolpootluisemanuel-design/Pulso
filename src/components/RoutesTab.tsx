@@ -522,7 +522,7 @@ export default function RoutesTab({ profile, posts, onRefresh, onRunRoute, onMap
   return (
     <div className={`pulso-map-immersive ${gpsActive ? 'pulso-map-immersive-gps' : ''}`}>
       <div className="relative min-h-0 flex-1">
-        <Suspense fallback={<div className="flex h-full items-center justify-center bg-[#EFEAE2] text-sm font-bold text-base-content">🗺️ Cargando mapa…</div>}>
+        <Suspense fallback={<div className="flex h-full items-center justify-center bg-base-200 text-sm font-bold text-base-content">🗺️ Cargando mapa…</div>}>
           <MapView
             center={drawing && gpsCenter ? gpsCenter : selectedRoute.points[0]}
             guidePoints={drawing ? undefined : selectedRoute.points}

@@ -57,9 +57,10 @@ export function estimatedMinutesFor(distanceKm: number, sport: string): number |
 
 // Centro por defecto: Cancún centro.
 export const CANCUN_CENTER: RoutePoint = { lat: 21.1619, lng: -86.8515 }
-// Centro de Isla Mujeres: en el mapa oscuro casi todo es mar gris,
-// por eso allí el mapa arranca en satélite (ver MapView).
-const ISLA_MUJERES_CENTER: RoutePoint = { lat: 21.25, lng: -86.72 }
+// Centro de Isla Mujeres en tierra (zona centro, calles visibles a
+// zoom 15). Antes 21.25,-86.72 caía en el mar al noreste y Sesiones
+// se veía turquesa sin calles (captura de Luis 2026-12-27).
+const ISLA_MUJERES_CENTER: RoutePoint = { lat: 21.235, lng: -86.734 }
 
 const ZONE_CENTERS: Record<string, RoutePoint> = {
   'Cancún centro': CANCUN_CENTER,

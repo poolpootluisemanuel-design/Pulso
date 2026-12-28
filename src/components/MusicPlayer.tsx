@@ -37,7 +37,7 @@ import {
   type DeviceSong,
 } from '../lib/deviceMusic'
 import { PulsoBtn, inputCls } from './ui'
-import { IconArrowDown, IconArrowUp, IconChevronDown, IconChevronUp, IconPause, IconPlay, IconSkipBack, IconSkipForward, IconX } from './icons'
+import { IconArrowDown, IconArrowUp, IconChevronDown, IconChevronRight, IconChevronUp, IconPause, IconPlay, IconSkipBack, IconSkipForward, IconX } from './icons'
 import { startAudioService, stopAudioService, updateMedia, addMediaControlListener, audioServiceSupported, playNativeUrl, pauseNative, seekNative, getNativePosition, addPlayerEventListener } from '../lib/audioService'
 import type { MediaControlAction, PlayerEventType } from '../lib/audioService'
 
@@ -97,7 +97,7 @@ function SeekBar({ current, total, onSeek, dark, large }: { current: number; tot
 
 export interface MusicStatus { playing: boolean; title: string; source: 'local' }
 
-export default function MusicPlayer({ profileId, compact, expanded, onExpandedChange, onPlayingChange }: {
+export default function MusicPlayer({ profileId, compact, expanded, onExpandedChange, onPlayingChange, onHide }: {
   profileId: string
   compact?: boolean
   // Controlado desde App: la música empieza recogida en mini-barra en
@@ -106,6 +106,9 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
   expanded?: boolean
   onExpandedChange?: (v: boolean) => void
   onPlayingChange?: (m: MusicStatus) => void
+  // Esconde solo la mini-barra en la esquina (App deja la flechita);
+  // este componente sigue montado y la música no se corta.
+  onHide?: () => void
 }) {
   const [keepScreenOn, setKeepScreenOn] = useState(true)
   const wakeLockRef = useRef<WakeLockSentinel | null>(null)
@@ -590,14 +593,14 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
             <>
               <button
                 onClick={() => playLocal((localIndex - 1 + localTracks.length) % localTracks.length)}
-                className="inline-flex shrink-0 items-center justify-center rounded-full bg-white/10 p-3"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 max-[399px]:hidden"
                 aria-label="Canción anterior"
               >
                 <IconSkipBack className="h-4 w-4" />
               </button>
               <button
                 onClick={() => playLocal((localIndex + 1) % localTracks.length)}
-                className="inline-flex shrink-0 items-center justify-center rounded-full bg-white/10 p-3"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 max-[399px]:hidden"
                 aria-label="Siguiente canción"
               >
                 <IconSkipForward className="h-4 w-4" />
@@ -606,10 +609,20 @@ export default function MusicPlayer({ profileId, compact, expanded, onExpandedCh
           )}
           <button
             onClick={() => onExpandedChange?.(true)}
-            className="inline-flex shrink-0 items-center justify-center rounded-full bg-white/10 p-3"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10"
             aria-label="Expandir reproductor"
           >
             <IconChevronUp className="h-4 w-4" />
+          </button>
+          <button
+            onClick={onHide}
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10"
+            aria-label="Esconder música en la esquina"
+            aria-expanded={true}
+            aria-controls="pulso-music-region"
+            title="Esconder música"
+          >
+            <IconChevronRight className="h-5 w-5" />
           </button>
           {/* Sin botón "Entrenar →" en la mini-barra: la ▲ siempre
               abre la hoja expandida, y ese botón robaba el espacio

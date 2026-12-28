@@ -26,7 +26,7 @@ import Businesses from './components/Businesses'
 import { AlertBanner, Avatar, PulsoBtn, PulsoCard, Segmented, ThemeToggle } from './components/ui'
 import { applyThemeChrome, initialDarkTheme } from './lib/theme'
 import { haptic } from './lib/haptics'
-import { IconCalendar, IconCompass, IconDots, IconHome, IconPlay, IconTarget, IconTrophy, IconUser, IconUsers } from './components/icons'
+import { IconCalendar, IconChevronLeft, IconCompass, IconDots, IconHome, IconPlay, IconTarget, IconTrophy, IconUser, IconUsers } from './components/icons'
 import { CommunityFeed } from './components/Community'
 import UpdatePrompt from './components/UpdatePrompt'
 import GuestGate from './components/GuestGate'
@@ -132,6 +132,28 @@ export default function App() {
   // cuando Luis toca la ▲, en cualquier pestaña. Al cambiar de
   // pestaña se recoge sola (ver MusicPlayer: compact la recoge).
   const [musicExpanded, setMusicExpanded] = useState(false)
+  // Dock escondido en la esquina inferior derecha (pedido de Luis):
+  // solo queda una flechita de 48 px sobre las pestañas. MusicPlayer
+  // sigue montado dentro del contenedor deslizado, así que no se
+  // pierde canción, cola ni estado. Preferencia local persistente.
+  const [musicHidden, setMusicHidden] = useState(() => {
+    try { return localStorage.getItem('pulso_music_hidden') === '1' } catch { return false }
+  })
+  const setMusicHiddenPersist = (v: boolean) => {
+    setMusicHidden(v)
+    try { localStorage.setItem('pulso_music_hidden', v ? '1' : '0') } catch { /* noop */ }
+  }
+  const musicShowRef = useRef<HTMLButtonElement | null>(null)
+  const hideMusic = () => {
+    const focusInside = document.getElementById('pulso-music-region')?.contains(document.activeElement)
+    setMusicHiddenPersist(true)
+    if (focusInside) requestAnimationFrame(() => musicShowRef.current?.focus())
+  }
+  const showMusic = () => {
+    const focusOnShow = document.activeElement === musicShowRef.current
+    setMusicHiddenPersist(false)
+    if (focusOnShow) requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('#pulso-music-region [aria-label="Esconder música en la esquina"]')?.focus())
+  }
   // Actividad en curso de Entrenar (GPS / música): para la barrita que
   // aparece al cambiar de pestaña y vuelve a Entrenar al tocarla.
   const [activity, setActivity] = useState<TrainActivity>({ gps: null, music: null })
@@ -198,7 +220,7 @@ export default function App() {
       ro.disconnect()
       window.removeEventListener('resize', apply)
     }
-  }, [musicExpanded, activity.gps?.active, tab, mapImmersive])
+  }, [musicExpanded, musicHidden, activity.gps?.active, tab, mapImmersive, profile?.id])
   // Sub-vistas dentro de Más (diseño 5 pestañas): menú principal
   // y, desde ahí, Comunidad (publicaciones/buscar), Explorar
   // (rutas/negocios/coaches) y Perfil (perfil/admin). Al tocar la
@@ -763,7 +785,7 @@ export default function App() {
                     </button>
                   )
                 })}
-                <button onClick={() => setMusicExpanded(true)} className="pulso-press flex w-full items-center gap-3 rounded-[20px] border-[1.5px] border-base-300 bg-base-100 px-4 py-4 text-left shadow-sm">
+                <button onClick={() => { setMusicHiddenPersist(false); setMusicExpanded(true) }} className="pulso-press flex w-full items-center gap-3 rounded-[20px] border-[1.5px] border-base-300 bg-base-100 px-4 py-4 text-left shadow-sm">
                   <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-accent/25 text-base-content"><IconPlay className="h-6 w-6" /></span>
                   <span className="min-w-0 flex-1">
                     <span className="block font-black text-base-content">Música local</span>
@@ -871,13 +893,34 @@ export default function App() {
             <span className="ml-auto shrink-0 text-teal">Volver →</span>
           </button>
         )}
-        <MusicPlayer
-          profileId={profile.id}
-          compact={tab !== 'entrenar'}
-          expanded={musicExpanded}
-          onExpandedChange={setMusicExpanded}
-          onPlayingChange={(m) => setActivity((prev) => ({ ...prev, music: m }))}
-        />
+        <div id="pulso-music-region" className={`pulso-music-slide ${musicHidden && !musicExpanded ? 'pulso-music-slide-hidden' : ''}`} aria-hidden={musicHidden && !musicExpanded} inert={musicHidden && !musicExpanded}>
+          <div className="pulso-music-slide-inner">
+            <MusicPlayer
+              profileId={profile.id}
+              compact={tab !== 'entrenar'}
+              expanded={musicExpanded}
+              onExpandedChange={(v) => { if (v) setMusicHiddenPersist(false); setMusicExpanded(v) }}
+              onPlayingChange={(m) => setActivity((prev) => ({ ...prev, music: m }))}
+              onHide={hideMusic}
+            />
+          </div>
+        </div>
+        {musicHidden && !musicExpanded && (
+          <div className="flex justify-end">
+            <button
+              ref={musicShowRef}
+              onClick={showMusic}
+              className="pulso-music-show pulso-press relative flex h-12 w-12 items-center justify-center rounded-full"
+              aria-label={activity.music?.playing ? 'Mostrar música, está sonando' : 'Mostrar música'}
+              aria-expanded={false}
+              aria-controls="pulso-music-region"
+              title="Mostrar música"
+            >
+              <IconChevronLeft className="h-6 w-6" />
+              {activity.music?.playing && <span className="absolute right-1 top-1 h-2.5 w-2.5 rounded-full bg-pulso ring-2 ring-[var(--pulso-dock)]" aria-hidden="true" />}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Botón flotante para crear sesión: SOLO en la pestaña

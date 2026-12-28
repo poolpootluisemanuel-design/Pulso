@@ -1,9 +1,11 @@
 // Configuración centralizada del mapa deportivo de PULSO (MapLibre GL).
-// - Fondo principal: Mapbox Streets v12 (vectorial, con token
-//   VITE_MAPBOX_TOKEN). Si el token falta o está vacío, el fondo
-//   deportivo usa OpenFreeMap Liberty directo: el build y la app NO
-//   se rompen sin secreto (el secreto aún no existe en GitHub).
-//   NUNCA se escribe un token literal en el repo.
+// - Fondo principal: Mapbox (vectorial, con token
+//   VITE_MAPBOX_TOKEN): Streets v12 en tema claro y Dark v11 en
+//   tema oscuro, recoloreados con la identidad PULSO. Si el token
+//   falta o está vacío, el fondo deportivo usa OpenFreeMap Liberty
+//   como respaldo honesto (publish.sh ya no deja publicar un
+//   paquete por aire sin token: ver guarda Mapbox). NUNCA se escribe
+//   un token literal en el repo.
 // - Respaldo en cadena: Mapbox → OpenFreeMap Liberty → Esri satélite
 //   (el oscuro queda como tercera opción manual). Ver lib/mapStyle y
 //   components/MapView (fallbackToNext).
@@ -41,18 +43,29 @@ export function mapboxToken(): string | undefined {
 }
 
 const MAPBOX_STREETS_V12 = 'mapbox/streets-v12'
+const MAPBOX_DARK_V11 = 'mapbox/dark-v11'
 
 /** ¿El fondo deportivo actual es Mapbox (hay token)? */
 export function sportStyleIsMapbox(): boolean {
   return mapboxToken() !== undefined
 }
 
-/** URL del estilo deportivo: Mapbox Streets v12 con token, o Liberty
- *  (OpenFreeMap) si no hay token. */
-export function sportStyleUrl(): string {
+/** URL del estilo deportivo según el tema de la app: Mapbox
+ *  Streets v12 en claro, Mapbox Dark v11 en oscuro, o Liberty
+ *  (OpenFreeMap) si no hay token. Deportivo sigue el tema; el
+ *  fondo manual «Oscuro» pide Dark siempre (ver styleFor). */
+export function sportStyleUrl(dark = false): string {
   const token = mapboxToken()
-  if (token) return `https://api.mapbox.com/styles/v1/${MAPBOX_STREETS_V12}?access_token=${token}`
+  if (token) return `https://api.mapbox.com/styles/v1/${dark ? MAPBOX_DARK_V11 : MAPBOX_STREETS_V12}?access_token=${token}`
   return LIBERTY_STYLE_URL
+}
+
+/** URL del fondo manual «Oscuro»: Mapbox Dark v11 con token; sin
+ *  token, null y styleFor cae al raster oscuro de Esri. */
+export function darkStyleUrl(): string | null {
+  const token = mapboxToken()
+  if (!token) return null
+  return `https://api.mapbox.com/styles/v1/${MAPBOX_DARK_V11}?access_token=${token}`
 }
 
 /** Reescribe URLs mapbox:// (estilos, fuentes, sprites, glifos y
@@ -115,12 +128,20 @@ const DEFAULT_BASEMAP: Basemap = 'sport'
  *  (Mapbox → Liberty → satélite). */
 export const SPORT_FALLBACK: Basemap = 'satellite'
 
-/** Tiempo de espera antes de considerar que el estilo deportivo no
- *  cargó (la primera carga tarda unos segundos; no confundir una
- *  manzana sin edificios dibujados con un error de tiles). 45 s: en
- *  el teléfono la primera carga de Mapbox tardó más de 20 s y caía
- *  al respaldo sin haber fallado de verdad. */
-export const STYLE_LOAD_TIMEOUT_MS = 45000
+/** Tiempo de espera antes de pasar al respaldo si el estilo
+ *  deportivo no dibuja calles. 9 s (arreglo 2026-12-27): antes eran
+ *  45 s + reintento de otros 45 s con un velo marfil tapando el
+ *  mapa hasta ~90 s en LTE. Ahora la carga es una pastilla pequeña
+ *  no bloqueante y, si Mapbox no dibuja en 9 s, se pasa a Liberty
+ *  con aviso honesto y un reintento de Mapbox en segundo plano
+ *  (precarga fuera de pantalla, sin tapar el respaldo). */
+export const STYLE_LOAD_TIMEOUT_MS = 9000
+
+/** Espera del reintento de Mapbox en segundo plano (precarga fuera
+ *  de pantalla mientras Liberty sigue visible). Más larga que la
+ *  inicial porque no bloquea nada: si Mapbox termina de cargar en
+ *  ese tiempo, el mapa cambia solo al fondo principal. */
+export const MAPBOX_BACKGROUND_RETRY_TIMEOUT_MS = 25000
 
 // Colores PULSO para la cartografía y las rutas.
 export const ROUTE_CASING_COLOR = '#FFFFFF'
@@ -130,9 +151,6 @@ export const ROUTE_WIDTH = 5
 export const GUIDE_COLOR = '#A87FD1' // lila PULSO
 export const GUIDE_WIDTH = 3
 export const START_MARKER_COLOR = '#1F9D63' // verde inicio
-const WATER_COLOR = '#5ECFC7' // mar turquesa
-const PARK_COLOR = '#CDE8C5' // parques verde menta PULSO
-const WOOD_COLOR = '#B7DFA8' // bosques
 
 function isValidBasemap(v: string | null): v is Basemap {
   return v === 'sport' || v === 'satellite' || v === 'dark'
@@ -144,43 +162,131 @@ export function resolveInitialBasemap(saved: string | null): Basemap {
   return isValidBasemap(saved) ? saved : DEFAULT_BASEMAP
 }
 
-// Parche de colores PULSO sobre el estilo deportivo (Mapbox Streets
-// v12, con Liberty como respaldo). 'water' y 'waterway' coinciden en
-// ambos estilos; los overrides de Liberty (parques menta, bosques y
-// ríos turquesa) SOLO se aplican cuando la variante activa es Liberty:
-// en Streets v12 esas capas tienen otros ids y los colores propios
-// de Mapbox se conservan. Ids de Liberty verificados en su style JSON
-// (2026-11-19, 111 capas). Si una versión futura del estilo cambia
-// un id, ese parche se ignora sin romper nada (getLayer + try-catch).
-type PaintOverride = { layer: string; prop: 'fill-color' | 'line-color'; value: string }
-const PULSO_PAINT_OVERRIDES: PaintOverride[] = [
-  { layer: 'water', prop: 'fill-color', value: WATER_COLOR },
-  { layer: 'waterway', prop: 'line-color', value: WATER_COLOR },
-]
-// Solo Liberty: en el Deportivo anterior (Liberty) estos eran los
-// colores de parques, hierba, bosques y ríos; al pasar a Mapbox se
-// borraron y el respaldo Liberty perdió el toque PULSO.
-const LIBERTY_PAINT_OVERRIDES: PaintOverride[] = [
-  { layer: 'waterway_river', prop: 'line-color', value: WATER_COLOR },
-  { layer: 'waterway_other', prop: 'line-color', value: WATER_COLOR },
-  { layer: 'waterway_tunnel', prop: 'line-color', value: WATER_COLOR },
-  { layer: 'park', prop: 'fill-color', value: PARK_COLOR },
-  { layer: 'landcover_grass', prop: 'fill-color', value: PARK_COLOR },
-  { layer: 'landcover_wood', prop: 'fill-color', value: WOOD_COLOR },
-]
+// Parche de colores PULSO sobre el estilo ya cargado (Mapbox
+// Streets v12 / Dark v11, o Liberty de respaldo). Defensivo por
+// patrón de id + tipo de capa, no por una lista cerrada de ids:
+// Streets, Dark y Liberty nombran parecido (water, road-*, park…)
+// pero no idéntico, y una versión futura puede renombrar capas.
+// Cada override va en try-catch con getLayer: si una capa no
+// existe o su paint no admite el valor, se ignora sin romper el
+// mapa. Nunca se tocan capas propias de PULSO (route/guide/draw).
+type PulsoPalette = {
+  background: string
+  water: string
+  waterway: string
+  park: string
+  wood: string
+  sand: string
+  building: string
+  casing: string
+  majorRoad: string
+  minorRoad: string
+  path: string
+  rail: string
+  label: string
+  labelHalo: string
+  waterLabel: string
+}
+const LIGHT_PALETTE: PulsoPalette = {
+  background: '#FFF9F0', // marfil PULSO
+  water: '#8FD8D2', // turquesa menos saturado que el #5ECFC7 anterior
+  waterway: '#7CCFC9',
+  park: '#CDE8C5', // menta PULSO
+  wood: '#B7DFA8',
+  sand: '#F6E7C8',
+  building: '#F3E3D3',
+  casing: '#DCC3AC', // borde cálido de calles
+  majorRoad: '#F7B8C8', // avenidas rosa suave
+  minorRoad: '#FFFFFF', // calles blancas sobre marfil
+  path: '#F3D9C8',
+  rail: '#D8C7D8',
+  label: '#4A2E3F', // ciruela legible
+  labelHalo: '#FFF9F0',
+  waterLabel: '#1B5E5B',
+}
+const DARK_PALETTE: PulsoPalette = {
+  background: '#1E141D', // ciruela PULSO
+  water: '#123C42', // azul verdoso oscuro
+  waterway: '#17525A',
+  park: '#23402F',
+  wood: '#1D3628',
+  sand: '#3A2E2A',
+  building: '#2A1E29',
+  casing: '#241722',
+  majorRoad: '#7A4358', // rosa tenue sobre ciruela
+  minorRoad: '#3A2A38',
+  path: '#4A3648',
+  rail: '#5A4660',
+  label: '#F7EDE4', // marfil
+  labelHalo: '#1E141D',
+  waterLabel: '#9AD6D0',
+}
 
-/** Aplica los colores PULSO sobre un estilo deportivo ya cargado
- *  (Mapbox Streets v12 o Liberty). `variant` distingue la variante
- *  activa: los overrides de Liberty solo se aplican con Liberty. */
-export function applyPulsoPaint(map: MapLibreMap, variant: 'mapbox' | 'liberty' = 'mapbox'): void {
-  const overrides = variant === 'liberty'
-    ? [...PULSO_PAINT_OVERRIDES, ...LIBERTY_PAINT_OVERRIDES]
-    : PULSO_PAINT_OVERRIDES
-  for (const o of overrides) {
+function paletteColorForLayer(id: string, type: string, pal: PulsoPalette): { prop: string; value: string } | null {
+  const n = id.toLowerCase()
+  if (type === 'background') return { prop: 'background-color', value: pal.background }
+  if (type === 'fill' || type === 'fill-extrusion') {
+    const fillProp = type === 'fill-extrusion' ? 'fill-extrusion-color' : 'fill-color'
+    if (/(^|[-_])water($|[-_])|ocean|sea|lake|reservoir/.test(n)) return { prop: fillProp, value: pal.water }
+    if (/park|grass|meadow|pitch|playground|cemetery|golf/.test(n)) return { prop: fillProp, value: pal.park }
+    if (/wood|forest|scrub/.test(n)) return { prop: fillProp, value: pal.wood }
+    if (/sand|beach/.test(n)) return { prop: fillProp, value: pal.sand }
+    if (/building/.test(n)) return { prop: fillProp, value: pal.building }
+    if (/landuse|landcover|residential|commercial|industrial|school|hospital/.test(n)) return { prop: fillProp, value: pal.background }
+    return null
+  }
+  if (type === 'line') {
+    if (/waterway|river|stream|canal/.test(n)) return { prop: 'line-color', value: pal.waterway }
+    if (/casing|outline/.test(n) && /road|street|bridge|tunnel|motorway|trunk|primary|secondary|tertiary|minor|residential|service/.test(n)) {
+      return { prop: 'line-color', value: pal.casing }
+    }
+    if (/motorway|trunk|primary/.test(n) && /road|street|bridge|tunnel|link/.test(n)) return { prop: 'line-color', value: pal.majorRoad }
+    if (/secondary|tertiary/.test(n) && /road|street|bridge|tunnel|link/.test(n)) return { prop: 'line-color', value: pal.majorRoad }
+    if (/path|footway|pedestrian|cycleway|track|steps/.test(n)) return { prop: 'line-color', value: pal.path }
+    if (/rail|transit/.test(n)) return { prop: 'line-color', value: pal.rail }
+    if (/minor|residential|service|street|road|bridge|tunnel/.test(n)) return { prop: 'line-color', value: pal.minorRoad }
+    if (/building/.test(n)) return { prop: 'line-color', value: pal.casing }
+    return null
+  }
+  if (type === 'symbol') {
+    if (/water|ocean|sea|lake|river/.test(n)) return { prop: 'text-color', value: pal.waterLabel }
+    if (/label|place|poi|road|street|settlement|state|country|airport|transit/.test(n)) return { prop: 'text-color', value: pal.label }
+    return null
+  }
+  return null
+}
+
+/** Aplica la identidad PULSO (claro marfil/rosa o oscuro ciruela)
+ *  sobre el estilo deportivo ya cargado. `variant` se conserva por
+ *  compatibilidad de llamada; el parche por patrón cubre Mapbox y
+ *  Liberty. En oscuro también recolorea Liberty si cayó al
+ *  respaldo, para que el mapa siga el tema de la app. */
+export function applyPulsoPaint(
+  map: MapLibreMap,
+  variant: 'mapbox' | 'liberty' = 'mapbox',
+  dark = false,
+): void {
+  void variant
+  const pal = dark ? DARK_PALETTE : LIGHT_PALETTE
+  let layers: Array<{ id: string; type: string }> = []
+  try {
+    layers = (map.getStyle()?.layers ?? []) as Array<{ id: string; type: string }>
+  } catch {
+    return
+  }
+  for (const layer of layers) {
+    if (layer.id === 'route' || layer.id === 'route-casing' || layer.id === 'guide' || layer.id === 'draw' || layer.id === 'draw-casing') continue
+    const paint = paletteColorForLayer(layer.id, layer.type, pal)
+    if (!paint) continue
     try {
-      if (map.getLayer(o.layer)) map.setPaintProperty(o.layer, o.prop, o.value)
+      if (!map.getLayer(layer.id)) continue
+      map.setPaintProperty(layer.id, paint.prop as Parameters<MapLibreMap['setPaintProperty']>[1], paint.value)
+      if (layer.type === 'symbol') {
+        try { map.setPaintProperty(layer.id, 'text-halo-color', pal.labelHalo) } catch { /* sin halo en esta capa */ }
+        try { map.setPaintProperty(layer.id, 'text-halo-width', 1.2) } catch { /* sin halo en esta capa */ }
+      }
     } catch {
-      /* capa ausente en esta versión del estilo: se ignora */
+      /* capa ausente o paint incompatible en esta versión: se ignora */
     }
   }
 }
@@ -230,11 +336,19 @@ function esriStyle(sat: boolean): StyleSpecification {
   }
 }
 
-/** Estilo MapLibre para cada fondo. 'sport' es Mapbox Streets v12
- *  con token, o la URL de Liberty si no hay token (MapLibre descarga
- *  el JSON y resuelve sus fuentes solo, con mapboxTransformRequest
- *  para las URLs mapbox://). */
-export function styleFor(basemap: Basemap): StyleSpecification | string {
-  if (basemap === 'sport') return sportStyleUrl()
-  return esriStyle(basemap === 'satellite')
+/** Estilo MapLibre para cada fondo. 'sport' (Deportivo) sigue el
+ *  tema de la app: Mapbox Streets v12 en claro / Dark v11 en
+ *  oscuro, o Liberty si no hay token. 'dark' (Oscuro manual) es
+ *  Mapbox Dark v11 siempre con token, o el raster oscuro de Esri
+ *  sin token. 'satellite' es Esri World Imagery. */
+/** Respaldo del fondo manual Oscuro si Mapbox Dark no dibuja:
+ *  raster oscuro de Esri (sin token). */
+export function darkFallbackStyle(): StyleSpecification {
+  return esriStyle(false)
+}
+
+export function styleFor(basemap: Basemap, dark = false): StyleSpecification | string {
+  if (basemap === 'sport') return sportStyleUrl(dark)
+  if (basemap === 'dark') return darkStyleUrl() ?? esriStyle(false)
+  return esriStyle(true)
 }

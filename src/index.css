@@ -180,8 +180,8 @@ input, select, textarea { font-size: 16px; }
    (antes la reemplazaba y eso desmontaba el reproductor: la música se
    cortaba al cambiar de pestaña), así que el contenido reserva
    nav + música + GPS. */
-.pulso-main { padding-bottom: calc(var(--pulso-nav-h) + var(--pulso-music-h) + env(safe-area-inset-bottom, 0px) + 24px); }
-.pulso-main-gps { padding-bottom: calc(var(--pulso-nav-h) + var(--pulso-music-h) + var(--pulso-gps-h) + env(safe-area-inset-bottom, 0px) + 24px); }
+.pulso-main { transition: padding-bottom .28s ease; padding-bottom: calc(var(--pulso-nav-h) + var(--pulso-music-h) + env(safe-area-inset-bottom, 0px) + 24px); }
+.pulso-main-gps { transition: padding-bottom .28s ease; padding-bottom: calc(var(--pulso-nav-h) + var(--pulso-music-h) + var(--pulso-gps-h) + env(safe-area-inset-bottom, 0px) + 24px); }
 /* Etapa 1: con la barrita «Grabando» visible, el scroll reserva su
    alto (nav + dock + barrita) para que no tape el contenido al
    desplazar; el padding de .pulso-main-gps ya reserva el final. */
@@ -194,6 +194,31 @@ html:has(.pulso-main-gps) { scroll-padding-bottom: calc(var(--pulso-nav-h) + var
 .pulso-sheet-scroll { padding-bottom: 24px; }
 /* Muelle de música: siempre encima de la navegación, nunca sobre ella. */
 .pulso-music-dock { bottom: calc(var(--pulso-nav-h) + env(safe-area-inset-bottom, 0px)); }
+/* Dock escondible (pedido de Luis): la mini-barra se desliza a la
+   derecha y su renglón se colapsa a 0; App mide el contenedor y la
+   reserva de las listas baja de ~88 px a los 48 px de la flechita.
+   MusicPlayer sigue montado (visibility, no display:none ni
+   desmontaje): la canción y la cola no se pierden. */
+.pulso-music-slide { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .28s ease; }
+.pulso-music-slide-inner { min-height: 0; transition: transform .28s ease, opacity .2s ease, visibility 0s; }
+.pulso-music-slide-hidden { grid-template-rows: 0fr; }
+.pulso-music-slide-hidden .pulso-music-slide-inner {
+  overflow: hidden; transform: translateX(calc(100% + 16px)); opacity: 0;
+  visibility: hidden; pointer-events: none;
+  transition: transform .28s ease, opacity .2s ease, visibility 0s linear .28s;
+}
+@keyframes pulso-music-show-in { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+.pulso-music-show {
+  background: var(--pulso-dock); color: var(--pulso-dock-text);
+  border: 2px solid var(--pulso-primary); box-shadow: var(--pulso-shadow);
+  animation: pulso-music-show-in .22s ease-out;
+}
+.pulso-map-immersive, .pulso-map-immersive-gps { transition: bottom .28s ease; }
+@media (prefers-reduced-motion: reduce) {
+  .pulso-music-slide, .pulso-music-slide-inner, .pulso-music-slide-hidden .pulso-music-slide-inner, .pulso-main, .pulso-main-gps,
+  .pulso-map-immersive, .pulso-map-immersive-gps { transition: none; }
+  .pulso-music-show { animation: none; }
+}
 /* Hoja del reproductor: su altura se mide contra el borde inferior
    DEL DOCK (nav 64 px + safe-area), no contra el viewport. Antes
    era h-[92dvh] y el tope quedaba fuera de la pantalla: con 3
@@ -218,7 +243,14 @@ html:has(.pulso-main-gps) { scroll-padding-bottom: calc(var(--pulso-nav-h) + var
 .pulso-map { position: relative; z-index: 0; }
 /* Fondo claro (estilo deportivo): antes de que carguen los tiles el
    mapa no se ve oscuro. */
-.pulso-map .maplibregl-canvas { background: #EFEAE2; }
+.pulso-map .maplibregl-canvas { background: #FFF9F0; }
+html[data-theme='pulso-dark'] .pulso-map .maplibregl-canvas,
+.pulso-map[data-pulso-basemap='dark'] .maplibregl-canvas { background: #1E141D; }
+.pulso-map[data-pulso-basemap='satellite'] .maplibregl-canvas { background: #24303A; }
+/* Pastilla «Cargando calles…»: a la derecha de Capas; en inmersivo
+   baja con la columna izquierda (96px) para no quedar bajo la
+   pastilla flotante de Sesiones/Rutas ni sobre la hoja superior. */
+.pulso-map-immersive .pulso-map-loading-pill { top: calc(env(safe-area-inset-top, 0px) + 96px); }
 /* Marcador "Estás aquí": punto azul con anillo pulsante. */
 .pulso-you-marker { position: relative; display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; }
 .pulso-you-dot { position: relative; z-index: 2; width: 16px; height: 16px; border-radius: 9999px; background: #2B7FFF; border: 3px solid #fff; box-shadow: 0 2px 8px rgba(10,27,46,.5); }
@@ -235,13 +267,15 @@ html:has(.pulso-main-gps) { scroll-padding-bottom: calc(var(--pulso-nav-h) + var
    el logo de Mapbox y «Improve this map» van junto a la atribución
    de MapLibre, abajo a la derecha; la tarjetita de fuentes usa la
    paleta PULSO (marfil/rosa) como el resto de tarjetas. */
-.pulso-map .pulso-mapbox-badge { background: var(--pulso-surface, #FFF9F0); color: var(--pulso-text, #3A2E35); border: 1px solid var(--pulso-border, #FFE3CB); }
+/* Badge Mapbox siempre marfil: el wordmark negro exige fondo claro
+   también en tema oscuro (sobre ciruela daba 1.19:1). */
+.pulso-map .pulso-mapbox-badge { background: #FFF9F0; color: #3A2E35; border: 1px solid #FFE3CB; }
 /* Enlaces del badge y de la hoja de fuentes en #B03A5C (5.56:1 sobre
    marfil, AA): el #D14D72 daba 4.0:1 a 10-11 px. El rosa #D14D72 se
    conserva para la ruta y los botones (ver lib/mapStyle.ts). */
 .pulso-map .pulso-mapbox-badge a { color: #B03A5C; }
 .pulso-map-sources { background: var(--pulso-surface, #FFF9F0); color: var(--pulso-text, #3A2E35); }
-.pulso-map-sources a { color: #B03A5C; }
+.pulso-map-sources a { color: var(--pulso-primary-text, #B03A5C); }
 .pulso-map .maplibregl-popup-content { background: #0A1B2E; color: #fff; border-radius: 12px; padding: 10px 12px; box-shadow: 0 4px 16px rgba(10,27,46,.5); }
 .pulso-map .maplibregl-popup-tip { border-top-color: #0A1B2E; }
 .pulso-map .maplibregl-popup-close-button { color: #fff; }

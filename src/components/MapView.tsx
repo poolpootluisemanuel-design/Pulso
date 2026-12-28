@@ -1,27 +1,25 @@
 // Mapa deportivo de PULSO con MapLibre GL.
-// - Fondo principal: Mapbox Streets v12 (vectorial, con token
-//   VITE_MAPBOX_TOKEN; sin token usa OpenFreeMap Liberty directo).
-//   Verificado en el teléfono de Luis (Galaxy A56) a zoom 16, 18 y 19:
-//   calles, nombres en español, parques, costa y edificios se ven
-//   bien, sin zonas en blanco. Los colores PULSO (mar turquesa) se
-//   aplican sobre el estilo al cargar (ver lib/mapStyle.ts).
-// - Respaldo en cadena: si el estilo deportivo falla de verdad (error
-//   de estilo o no carga en 45 s), primero pasa a OpenFreeMap Liberty
-//   y, si ese también falla, a satélite de Esri, un solo intento por
-//   paso y por montaje, y avisa con un texto corto. Los textos son
-//   cortos a propósito (≤45 caracteres): a 320 px caben en una línea
-//   a 11 px y no tapan la fila de atribución. Antes de caer a
-//   Liberty, Mapbox se reintenta una sola vez (la primera carga
-//   tarda). Tocar el aviso de respaldo reintenta Mapbox de forma
-//   visible (salvo en satélite, donde solo lo cierra: el reintento
-//   desde ahí es el chip «Deportivo»).
-//   Tres errores de tile con 401/403 acumulados (token revocado, cuota
-//   agotada) disparan el mismo respaldo; un tile suelto por red, no.
-//   La primera carga tarda unos segundos: eso no dispara el respaldo.
+// - Fondo principal: Mapbox (vectorial, con token
+//   VITE_MAPBOX_TOKEN): Streets v12 en claro y Dark v11 en oscuro,
+//   recoloreados PULSO (marfil/rosa/ciruela, ver lib/mapStyle.ts).
+//   Deportivo sigue el tema de la app; Capas conserva Deportivo /
+//   Oscuro (Dark siempre) / Satélite manuales.
+// - Carga no bloqueante: pastilla pequeña «Cargando calles…» que se
+//   apaga con el primer tile real (sourcedata con tile);
+//   controles y atribución sólidos desde el inicio.
+// - Respaldo honesto en 9 s: si Mapbox no dibuja calles, pasa a
+//   OpenFreeMap Liberty con aviso «Mapbox tardó; usando mapa de
+//   respaldo. Toca para reintentar.» y reintenta Mapbox una vez en
+//   segundo plano (precarga fuera de pantalla, Liberty visible);
+//   si Liberty tampoco dibuja, satélite de Esri. Tocar el aviso
+//   reintenta Mapbox en segundo plano (en satélite solo lo cierra:
+//   el reintento desde ahí es el chip «Deportivo»).
+//   Tres errores de tile 401/403 (token/cuota) o seis de red antes
+//   de dibujar calles disparan el mismo respaldo.
 //   Un error del mapa nunca toca el GPS, que vive fuera de este
 //   componente (GpsTracker).
-// - ANTES era Esri World Dark Gray / satélite. El satélite se conserva
-//   como alternativa y el oscuro como tercera opción.
+// - Sin token, Deportivo es Liberty y Oscuro cae a Esri Dark Gray;
+//   publish.sh ya no deja publicar por aire sin token Mapbox.
 // - 3D REAL (estilo Strava): pitch (inclinación) y bearing (rotación)
 //   de verdad, con botones 2D/3D, girar e inclinar, y gestos táctiles
 //   (dos dedos para inclinar/girar). No es un truco de CSS: MapLibre
@@ -42,9 +40,11 @@ import { CANCUN_CENTER } from '../lib/routes'
 import {
   applyPulsoPaint,
   BASEMAP_KEY,
+  darkFallbackStyle,
   GUIDE_COLOR,
   GUIDE_WIDTH,
   LIBERTY_STYLE_URL,
+  MAPBOX_BACKGROUND_RETRY_TIMEOUT_MS,
   mapboxTransformRequest,
   resolveInitialBasemap,
   ROUTE_CASING_COLOR,
@@ -59,6 +59,7 @@ import {
   STYLE_LOAD_TIMEOUT_MS,
 } from '../lib/mapStyle'
 import type { Basemap } from '../lib/mapStyle'
+import { initialDarkTheme } from '../lib/theme'
 
 export type { Basemap }
 
@@ -92,6 +93,12 @@ export { CANCUN_CENTER }
 // seguidos sin un tile bueno en medio); se resetea al cambiar de
 // fondo o al cargar el estilo.
 const TILE_AUTH_ERROR_LIMIT = 3
+// Errores de tile por red (sin 401/403) acumulados antes de dibujar
+// calles para pasar al respaldo: un tile suelto no, seis seguidos en
+// LTE sí dicen que este fondo no va a dibujar a tiempo. Un tile que
+// carga resetea el contador. Ya con calles visibles, los errores de
+// red no arrancan el mapa de las manos: solo cuentan antes.
+const TILE_NETWORK_ERROR_LIMIT = 6
 
 function routeGeo(points: MapPoint[]): FeatureCollection {
   return {
@@ -216,6 +223,8 @@ export default function MapView({
   onMapClick?: (p: MapPoint) => void
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const zoomRef = useRef(zoom)
+  zoomRef.current = zoom
   const mapRef = useRef<maplibregl.Map | null>(null)
   const markersRef = useRef<maplibregl.Marker[]>([])
   const fittedRef = useRef<string>('')
@@ -300,15 +309,33 @@ export default function MapView({
   })
   const basemapRef = useRef(basemap)
   basemapRef.current = basemap
-  // Carga del estilo y respaldo en cadena Mapbox → Liberty → satélite:
-  // el overlay "Cargando mapa…" se quita cuando el estilo carga
-  // (style.load). Si el estilo deportivo no carga en 45 s, da un error
-  // de estilo/fuente o acumula 3 errores de tile con 401/403, se pasa
-  // al siguiente fondo de la cadena (un solo intento por paso y por
-  // montaje) y se avisa a qué fondo cambió. Los errores de un tile
-  // suelto por red no disparan el respaldo. La grabación GPS vive
-  // fuera de este componente y nunca se ve afectada.
-  const [styleLoaded, setStyleLoaded] = useState(false)
+  // Tema de la app (claro marfil / oscuro ciruela): Deportivo lo
+  // sigue (Streets v12 ↔ Dark v11, Liberty recoloreado si cayó al
+  // respaldo). Se observa data-theme en <html>, que applyThemeChrome
+  // actualiza al alternar luna/sol sin remontar el mapa.
+  const [darkTheme, setDarkTheme] = useState(() => initialDarkTheme())
+  const darkThemeRef = useRef(darkTheme)
+  darkThemeRef.current = darkTheme
+  useEffect(() => {
+    const read = () => {
+      const v = document.documentElement.dataset.theme
+      if (v === 'pulso-dark') setDarkTheme(true)
+      else if (v === 'pulso') setDarkTheme(false)
+    }
+    read()
+    const mo = new MutationObserver(read)
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    return () => mo.disconnect()
+  }, [])
+  // Carga y respaldo en cadena Mapbox → Liberty → satélite: pastilla
+  // pequeña hasta el primer tile real; si no dibuja en 9 s, o
+  // acumula 3 tiles 401/403 o 6 de red, pasa al siguiente fondo con
+  // aviso honesto. La grabación GPS vive fuera y no se afecta.
+  const [, setStyleLoaded] = useState(false)
+  // Calles ya dibujables (solo sourcedata con tile real): apaga la
+  // pastilla «Cargando calles…» y confirma tiles para el watchdog.
+  // style.load solo no basta: puede cargar sin dibujar calles.
+  const [streetsVisible, setStreetsVisible] = useState(false)
   const [fallbackNotice, setFallbackNotice] = useState<string | null>(null)
   // Pastilla visible mientras un reintento MANUAL de Mapbox está en
   // curso (ver retryMapbox): el reintento corre en segundo plano y
@@ -335,16 +362,24 @@ export default function MapView({
   const sportVariantRef = useRef<'mapbox' | 'liberty'>(sportStyleIsMapbox() ? 'mapbox' : 'liberty')
   // Errores de tile con 401/403 acumulados en el fondo deportivo.
   const tileAuthErrorCountRef = useRef(0)
-  // Reintento del estilo Mapbox: la primera carga puede tardar y el
-  // timer expira sin que haya fallado de verdad; antes de caer al
-  // respaldo se reintenta UNA sola vez (ver armStyleTimeout). Se
-  // resetea al cargar el estilo y al elegir el fondo a mano.
-  const styleRetryRef = useRef(0)
-  // Reintento MANUAL en curso (tocar el aviso o el chip
-  // «Deportivo»): distingue el timeout del reintento manual del de
-  // la carga inicial en armStyleTimeout. El manual corre en segundo
-  // plano (sin overlay) y al expirar no cae al respaldo: se vuelve
-  // a Liberty y se muestra de nuevo el aviso.
+  const tileNetworkErrorCountRef = useRef(0)
+  const streetsVisibleRef = useRef(false)
+  // Tile confirmado (solo sourcedata con tile): solo esto cancela
+  // el watchdog de 9 s y apaga la pastilla. style.load sin tiles
+  // no confirma calles (idle tampoco: ocurre con tiles errored).
+  const tilesConfirmedRef = useRef(false)
+  const darkFallbackRef = useRef(false)
+  // Reintento de Mapbox en segundo plano: mapa precargado fuera de
+  // pantalla (Liberty sigue visible y usable). Solo un intento
+  // automático por caída al respaldo; tocar el aviso reintenta a mano.
+  const backgroundRetryTriedRef = useRef(false)
+  const preloadMapRef = useRef<maplibregl.Map | null>(null)
+  const preloadElRef = useRef<HTMLDivElement | null>(null)
+  const preloadTimerRef = useRef<number | null>(null)
+  const preloadDelayRef = useRef<number | null>(null)
+  // Reintento en segundo plano en curso y si fue manual (pastilla
+  // «Reintentando Mapbox…» solo en manual; el automático conserva
+  // el aviso de respaldo mientras precarga).
   const manualRetryRef = useRef(false)
   const styleTimerRef = useRef<number | null>(null)
   // Timer del aviso de respaldo: guardado en ref para limpiarlo antes
@@ -356,6 +391,11 @@ export default function MapView({
   function setStyleLoadedBoth(v: boolean) {
     styleLoadedRef.current = v
     setStyleLoaded(v)
+  }
+  function setStreetsVisibleBoth(v: boolean) {
+    streetsVisibleRef.current = v
+    if (!v) tilesConfirmedRef.current = false
+    setStreetsVisible(v)
   }
   function clearStyleTimer() {
     if (styleTimerRef.current !== null) {
@@ -389,144 +429,224 @@ export default function MapView({
   }
   function resetTileAuthErrors() {
     tileAuthErrorCountRef.current = 0
+    tileNetworkErrorCountRef.current = 0
+  }
+  function stopBackgroundRetry() {
+    if (preloadDelayRef.current !== null) {
+      window.clearTimeout(preloadDelayRef.current)
+      preloadDelayRef.current = null
+    }
+    if (preloadTimerRef.current !== null) {
+      window.clearTimeout(preloadTimerRef.current)
+      preloadTimerRef.current = null
+    }
+    if (preloadMapRef.current) {
+      try { preloadMapRef.current.remove() } catch { /* noop */ }
+      preloadMapRef.current = null
+    }
+    if (preloadElRef.current) {
+      preloadElRef.current.remove()
+      preloadElRef.current = null
+    }
+    manualRetryRef.current = false
+    setRetryingMapbox(false)
+  }
+  // Precarga Mapbox fuera de pantalla sin tapar Liberty. Si termina
+  // (estilo + tiles en caché), el mapa principal cambia solo a
+  // Mapbox; si no, Liberty queda intacto y vuelve el aviso honesto.
+  function startBackgroundMapboxRetry(manual: boolean) {
+    if (!sportStyleIsMapbox() || basemapRef.current !== 'sport') return
+    if (preloadMapRef.current || preloadDelayRef.current !== null) {
+      if (manual) {
+        manualRetryRef.current = true
+        setRetryingMapbox(true)
+      }
+      return
+    }
+    const main = mapRef.current
+    const host = containerRef.current?.parentElement
+    if (!main || !host) return
+    manualRetryRef.current = manual
+    if (manual) setRetryingMapbox(true)
+    const el = document.createElement('div')
+    el.setAttribute('aria-hidden', 'true')
+    el.style.cssText = 'position:absolute;width:320px;height:320px;left:-10000px;top:0;opacity:0;pointer-events:none;'
+    host.appendChild(el)
+    preloadElRef.current = el
+    let preload: maplibregl.Map
+    try {
+      const c = main.getCenter()
+      preload = new maplibregl.Map({
+        container: el,
+        style: sportStyleUrl(darkThemeRef.current),
+        center: [c.lng, c.lat],
+        zoom: main.getZoom(),
+        maxZoom: 19,
+        attributionControl: false,
+        transformRequest: mapboxTransformRequest,
+        interactive: false,
+      })
+    } catch {
+      stopBackgroundRetry()
+      if (manual) showFallbackNotice('Mapbox tardó; usando mapa de respaldo. Toca para reintentar.', true)
+      return
+    }
+    preloadMapRef.current = preload
+    let styleReady = false
+    let settled = false
+    const fail = () => {
+      if (settled) return
+      settled = true
+      stopBackgroundRetry()
+      if (basemapRef.current !== 'sport') return
+      fallbackStepRef.current = 1
+      sportVariantRef.current = 'liberty'
+      setSportIsMapbox(false)
+      showFallbackNotice('Mapbox tardó; usando mapa de respaldo. Toca para reintentar.', true)
+    }
+    const succeed = () => {
+      if (settled || !styleReady) return
+      settled = true
+      stopBackgroundRetry()
+      if (basemapRef.current !== 'sport') return
+      clearFallbackNotice()
+      resetTileAuthErrors()
+      backgroundRetryTriedRef.current = false
+      fallbackStepRef.current = 0
+      sportVariantRef.current = 'mapbox'
+      setSportIsMapbox(true)
+      setStyleLoadedBoth(false)
+      setStreetsVisibleBoth(false)
+      try { main.setStyle(sportStyleUrl(darkThemeRef.current)) } catch { /* noop */ }
+      armStyleTimeout()
+    }
+    preload.on('style.load', () => { styleReady = true })
+    // Solo un tile real confirma calles: idle/isSourceLoaded también
+    // ocurren con todos los tiles errored (MapLibre loaded()).
+    preload.on('sourcedata', (e) => {
+      if (e.sourceId === 'route' || e.sourceId === 'guide' || e.sourceId === 'draw') return
+      if (e.tile) succeed()
+    })
+    let preloadTileErrors = 0
+    preload.on('error', (e) => {
+      const ev = e as unknown as { tile?: unknown; error?: { status?: number; message?: string } }
+      if (ev.tile) {
+        if (ev.error?.status === 401 || ev.error?.status === 403) fail()
+        else {
+          preloadTileErrors += 1
+          if (preloadTileErrors >= TILE_NETWORK_ERROR_LIMIT) fail()
+        }
+        return
+      }
+      if (ev.error?.status !== undefined || /style|sprite|glyph/i.test(ev.error?.message || '')) fail()
+    })
+    preloadTimerRef.current = window.setTimeout(fail, MAPBOX_BACKGROUND_RETRY_TIMEOUT_MS)
   }
   /** Motivo del respaldo al fondo siguiente (para el aviso corto):
-   *  'timeout' = el estilo no cargó a tiempo; 'auth' = Mapbox
-   *  devolvió 401/403 (token revocado o cuota agotada); 'error' =
-   *  error real del estilo o de sus fuentes. */
+   *  'timeout' = no dibujó calles en 9 s; 'auth' = Mapbox devolvió
+   *  401/403 (token revocado o cuota agotada); 'error' = error real
+   *  del estilo, de sus fuentes o demasiados tiles por red. */
   function fallbackToNext(reason: 'timeout' | 'auth' | 'error' = 'error') {
     if (fallbackStepRef.current >= 2) return
     clearStyleTimer()
-    manualRetryRef.current = false
-    setRetryingMapbox(false)
     resetTileAuthErrors()
     setStyleLoadedBoth(false)
+    setStreetsVisibleBoth(false)
     const map = mapRef.current
     if (sportVariantRef.current === 'mapbox' && fallbackStepRef.current === 0) {
       fallbackStepRef.current = 1
       sportVariantRef.current = 'liberty'
       setSportIsMapbox(false)
-      // El aviso es un botón: tocarlo reintenta Mapbox (ver
-      // onFallbackNoticeTap); por eso lleva «Toca para reintentar».
-      // Persistente: sin timer, para que alcance a tocarlo.
+      // Aviso honesto y persistente: tocarlo reintenta Mapbox en
+      // segundo plano (precarga fuera de pantalla, Liberty visible).
       showFallbackNotice(
-        reason === 'timeout'
-          ? 'Mapbox tardó demasiado. Toca para reintentar.'
-          : reason === 'auth'
-            ? 'Mapbox rechazó la conexión. Toca para reintentar.'
-            : 'Mapbox no cargó. Toca para reintentar.',
+        reason === 'auth'
+          ? 'Mapbox rechazó la conexión; usando mapa de respaldo. Toca para reintentar.'
+          : 'Mapbox tardó; usando mapa de respaldo. Toca para reintentar.',
         true,
       )
       if (map) {
         try { map.setStyle(LIBERTY_STYLE_URL) } catch { /* noop */ }
       }
-      // Si Liberty tampoco carga, el temporizador dispara el paso a satélite.
+      // Si Liberty tampoco dibuja en 9 s, el temporizador pasa a satélite.
       armStyleTimeout()
+      // Un solo reintento automático de Mapbox en segundo plano,
+      // con una pausa corta para no competir con la carga de Liberty.
+      if (!backgroundRetryTriedRef.current) {
+        backgroundRetryTriedRef.current = true
+        preloadDelayRef.current = window.setTimeout(() => {
+          preloadDelayRef.current = null
+          startBackgroundMapboxRetry(manualRetryRef.current)
+        }, 1500)
+      }
       return
     }
+    stopBackgroundRetry()
     fallbackStepRef.current = 2
     setSportIsMapbox(false)
     showFallbackNotice('Mapa deportivo no cargó; usando satélite.')
     setBasemap(SPORT_FALLBACK)
-    try { localStorage.setItem(BASEMAP_KEY, SPORT_FALLBACK) } catch { /* sin localStorage */ }
+    // No se persiste: fue caída automática, al remontar vuelve Deportivo/Mapbox principal.
     if (map) {
-      try { map.setStyle(styleFor(SPORT_FALLBACK)) } catch { /* noop */ }
+      try { map.setStyle(styleFor(SPORT_FALLBACK, darkThemeRef.current)) } catch { /* noop */ }
     }
-    // Si el satélite tampoco carga, no dejar el overlay para siempre:
-    // se quita y quedan la ruta y los marcadores dibujados.
-    styleTimerRef.current = window.setTimeout(() => setStyleLoadedBoth(true), 25000)
+    // Si el satélite tampoco dibuja, no dejar la pastilla para siempre.
+    styleTimerRef.current = window.setTimeout(() => {
+      setStyleLoadedBoth(true)
+      setStreetsVisibleBoth(true)
+    }, STYLE_LOAD_TIMEOUT_MS)
   }
   function armStyleTimeout() {
     clearStyleTimer()
     styleTimerRef.current = window.setTimeout(() => {
-      if (basemapRef.current !== 'sport') return
-      // Reintento MANUAL en segundo plano: el mapa usable (Liberty)
-      // sigue visible y sin overlay. Si Mapbox no cargó a tiempo,
-      // NO se llama a fallbackToNext (ya estamos en Liberty): se
-      // vuelve al estilo Liberty y solo se muestra de nuevo el aviso
-      // de «tardó demasiado». La vuelta es necesaria: MapLibre
-      // descarta el estilo anterior al llamar a setStyle, así que
-      // sin ella el lienzo quedaría en blanco hasta que Mapbox
-      // cargara; el setStyle a Liberty cancela además la carga
-      // pendiente de Mapbox. El paso queda en 1 para que tocar el
-      // aviso o el chip «Deportivo» vuelva a reintentar.
-      if (manualRetryRef.current) {
-        manualRetryRef.current = false
-        setRetryingMapbox(false)
-        // La variante que se intentó: sin token el deportivo es
-        // Liberty y el aviso no debe decir «Mapbox».
-        const triedMapbox = sportVariantRef.current === 'mapbox'
-        fallbackStepRef.current = 1
-        sportVariantRef.current = 'liberty'
-        setSportIsMapbox(false)
+      if (tilesConfirmedRef.current) return
+      if (basemapRef.current === 'dark' && sportStyleIsMapbox() && !darkFallbackRef.current) {
+        // Oscuro manual Mapbox sin tiles: cae a Esri oscuro con aviso,
+        // no queda ciruela vacío. No se persiste la elección manual.
+        darkFallbackRef.current = true
+        setStyleLoadedBoth(false)
+        setStreetsVisibleBoth(false)
+        showFallbackNotice('Mapbox oscuro no cargó; usando oscuro de respaldo.')
         const map = mapRef.current
         if (map) {
-          try { map.setStyle(LIBERTY_STYLE_URL) } catch { /* noop */ }
+          try { map.setStyle(darkFallbackStyle()) } catch { /* noop */ }
         }
-        showFallbackNotice(
-          triedMapbox
-            ? 'Mapbox tardó demasiado. Toca para reintentar.'
-            : 'El mapa no cargó. Toca para reintentar.',
-          true,
-        )
+        armStyleTimeout()
         return
       }
-      if (!styleLoadedRef.current) {
-        // Primer intento con Mapbox y aún sin cargar: la primera
-        // carga puede tardar más de lo esperado; se reintenta UNA
-        // sola vez antes de caer al respaldo. Solo si el reintento
-        // también expira (o el error es real) se cae con
-        // fallbackToNext.
-        if (fallbackStepRef.current === 0 && sportVariantRef.current === 'mapbox' && styleRetryRef.current === 0) {
-          styleRetryRef.current = 1
-          const map = mapRef.current
-          if (map) {
-            try { map.setStyle(sportStyleUrl()) } catch { /* noop */ }
-          }
-          armStyleTimeout()
-          return
-        }
-        if (fallbackStepRef.current < 2) fallbackToNext('timeout')
-        // Si el usuario volvió a elegir el deportivo a mano tras un
-        // fallo, no se vuelve a cambiar de fondo, pero tampoco se deja
-        // el overlay tapando el mapa para siempre.
-        else setStyleLoadedBoth(true)
+      if (basemapRef.current !== 'sport') {
+        setStyleLoadedBoth(true)
+        setStreetsVisibleBoth(true)
+        return
+      }
+      if (fallbackStepRef.current < 2) fallbackToNext('timeout')
+      else {
+        setStyleLoadedBoth(true)
+        setStreetsVisibleBoth(true)
       }
     }, STYLE_LOAD_TIMEOUT_MS)
   }
   // Reintento MANUAL de Mapbox (tocar el aviso o el chip
-  // «Deportivo»): corre en SEGUNDO PLANO. No se toca styleLoaded:
-  // el fondo de respaldo (Liberty) sigue visible y el overlay
-  // «Cargando mapa…» no tapa chips ni controles (antes un toque
-  // accidental dejaba el mapa inutilizable hasta 45 s). La única
-  // señal visible es la pastilla «Reintentando Mapbox…»
-  // (retryingMapbox): se muestra al entrar y se quita al cargar el
-  // estilo (style.load), al expirar el timer o al cambiar de fondo.
-  // Si el reintento carga, `style.load` lo deja todo como está; si
-  // expira, el timer vuelve a Liberty y muestra de nuevo el aviso
-  // de «tardó demasiado», sin llamar a fallbackToNext (ver
-  // armStyleTimeout). Resetea styleRetryRef a 0 para que el
-  // auto-reintento pueda correr una vez en la siguiente carga.
-  // El reintento AUTOMÁTICO (primera carga) sigue como está (con
-  // overlay, 45 s).
+  // «Deportivo»): precarga fuera de pantalla; Liberty sigue visible
+  // y usable, con pastilla «Reintentando Mapbox…». Sin token, el
+  // deportivo es Liberty y se recarga directo con la pastilla pequeña.
   function retryMapbox() {
     clearFallbackNotice()
-    clearStyleTimer()
     resetTileAuthErrors()
-    styleRetryRef.current = 0
-    fallbackStepRef.current = 0
-    // La variante es según haya token o no: sin token el deportivo
-    // es Liberty (sportStyleUrl ya lo devuelve así) y el aviso no
-    // debe decir «Mapbox» ni mostrar su insignia.
-    sportVariantRef.current = sportStyleIsMapbox() ? 'mapbox' : 'liberty'
-    setSportIsMapbox(sportStyleIsMapbox())
-    manualRetryRef.current = true
-    setRetryingMapbox(true)
-    const map = mapRef.current
-    if (map) {
-      try { map.setStyle(sportStyleUrl()) } catch { /* noop */ }
+    if (!sportStyleIsMapbox()) {
+      fallbackStepRef.current = 0
+      sportVariantRef.current = 'liberty'
+      setSportIsMapbox(false)
+      setStyleLoadedBoth(false)
+      setStreetsVisibleBoth(false)
+      const map = mapRef.current
+      if (map) {
+        try { map.setStyle(LIBERTY_STYLE_URL) } catch { /* noop */ }
+      }
+      armStyleTimeout()
+      return
     }
-    armStyleTimeout()
+    startBackgroundMapboxRetry(true)
   }
   // Tocar el aviso: en deportivo con respaldo (paso 1, o tras
   // expirar un reintento manual) reintenta Mapbox. En satélite
@@ -576,7 +696,7 @@ export default function MapView({
     try {
       map = new maplibregl.Map({
         container: el,
-        style: styleFor(basemapRef.current),
+        style: basemapRef.current === 'sport' && fallbackStepRef.current === 1 ? LIBERTY_STYLE_URL : styleFor(basemapRef.current, darkThemeRef.current),
         center: [center.lng, center.lat],
         zoom,
         pitch: 0,
@@ -612,33 +732,65 @@ export default function MapView({
       }
       return
     }
-    // Estilo cargado: se quita el overlay "Cargando mapa…" y, si es el
-    // deportivo, se aplican los colores PULSO (mar turquesa). También
-    // se dispara al cambiar de fondo con setStyle. El contador de
-    // errores de tile con 401/403 se resetea: el estilo cargó bien.
+    // Estilo cargado: se apaga la pastilla «Cargando calles…» y se
+    // aplica la identidad PULSO según tema (Deportivo claro/oscuro;
+    // Oscuro manual siempre ciruela). También se dispara al cambiar
+    // de fondo o de tema con setStyle.
     map.on('style.load', () => {
-      clearStyleTimer()
-      manualRetryRef.current = false
-      setRetryingMapbox(false)
+      // No cancela el watchdog: sin tile confirmado en 9 s igual
+      // hay respaldo (estilo cargado con tiles colgados = vacío).
       resetTileAuthErrors()
-      styleRetryRef.current = 0
       setStyleLoadedBoth(true)
-      if (basemapRef.current === 'sport') applyPulsoPaint(map, sportVariantRef.current)
+      // La pastilla sigue hasta el primer tile real (sourcedata).
+      if (basemapRef.current === 'sport') {
+        applyPulsoPaint(map, sportVariantRef.current, darkThemeRef.current)
+      } else if (basemapRef.current === 'dark') {
+        applyPulsoPaint(map, sportStyleIsMapbox() ? 'mapbox' : 'liberty', true)
+      }
     })
-    // Error real del estilo o de sus fuentes (glifos, sprites): el
-    // mapa avanza un paso en el respaldo en cadena. Los errores de
-    // tile con 401/403 cuentan aparte (ver TILE_AUTH_ERROR_LIMIT):
-    // antes se ignoraban todos los eventos con `tile` y un token
-    // revocado o una cuota agotada dejaba el mapa con fondo vacío
-    // sin respaldo. Los errores de tile sueltos por red (sin status
-    // 401/403) siguen sin disparar el respaldo.
+    // Calles dibujables antes de que todo el estilo termine: un tile
+    // cargado o la fuente en reposo apaga la pastilla y cuenta como
+    // éxito para el respaldo (si ya hay calles, no se cae a Liberty
+    // solo porque un glifo tarde). Las fuentes propias no cuentan.
+    map.on('sourcedata', (e) => {
+      if (e.sourceId === 'route' || e.sourceId === 'guide' || e.sourceId === 'draw') return
+      if (e.tile) {
+        resetTileAuthErrors()
+        tilesConfirmedRef.current = true
+        clearStyleTimer()
+        setStreetsVisibleBoth(true)
+        setStyleLoadedBoth(true)
+      }
+    })
+    // Errores: 401/403 de tile cuentan siempre (token/cuota); los de
+    // red cuentan antes de dibujar calles (seis acumulados pasan al
+    // respaldo sin esperar los 9 s). Error real de estilo/fuentes
+    // avanza un paso en la cadena. El GPS vive fuera y no se toca.
     map.on('error', (e) => {
+      if (basemapRef.current === 'dark' && sportStyleIsMapbox() && !darkFallbackRef.current) {
+        const ev = e as unknown as { tile?: unknown; error?: { status?: number; message?: string } }
+        const authTile = !!ev.tile && (ev.error?.status === 401 || ev.error?.status === 403)
+        const styleError = !ev.tile && (ev.error?.status !== undefined || /style|sprite|glyph/i.test(ev.error?.message || ''))
+        if (authTile || styleError) {
+          darkFallbackRef.current = true
+          clearStyleTimer()
+          setStyleLoadedBoth(false)
+          setStreetsVisibleBoth(false)
+          showFallbackNotice('Mapbox oscuro no cargó; usando oscuro de respaldo.')
+          try { map.setStyle(darkFallbackStyle()) } catch { /* noop */ }
+          armStyleTimeout()
+        }
+        return
+      }
       if (basemapRef.current !== 'sport' || fallbackStepRef.current >= 2) return
       const ev = e as unknown as { tile?: unknown; error?: { status?: number; message?: string } }
       if (ev.tile) {
         if (ev.error?.status === 401 || ev.error?.status === 403) {
           tileAuthErrorCountRef.current += 1
           if (tileAuthErrorCountRef.current >= TILE_AUTH_ERROR_LIMIT) fallbackToNext('auth')
+        } else if (!tilesConfirmedRef.current) {
+          tileNetworkErrorCountRef.current += 1
+          if (tileNetworkErrorCountRef.current >= TILE_NETWORK_ERROR_LIMIT) fallbackToNext('error')
         }
         return
       }
@@ -647,7 +799,12 @@ export default function MapView({
         fallbackToNext('error')
       }
     })
-    if (basemapRef.current === 'sport') armStyleTimeout()
+    // Instancia nueva (montaje o recreación WebGL): ninguna
+    // confirmación de tiles se hereda del mapa anterior.
+    setStyleLoadedBoth(false)
+    setStreetsVisibleBoth(false)
+    resetTileAuthErrors()
+    armStyleTimeout()
     // Pérdida de contexto WebGL (apagar/encender la pantalla en
     // Android): preventDefault() permite que el navegador lo restaure;
     // mientras, solo se muestra "Recuperando el mapa…", sin tirar el
@@ -723,6 +880,7 @@ export default function MapView({
     return () => {
       ro.disconnect()
       clearStyleTimer()
+      stopBackgroundRetry()
       clearFallbackNotice()
       map.remove()
       mapRef.current = null
@@ -733,6 +891,35 @@ export default function MapView({
     // se re-aplica después salvo al recrear.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mapKey])
+
+  // Deportivo sigue el tema de la app: al alternar luna/sol se
+  // recarga solo el estilo (Streets ↔ Dark, o Liberty recoloreado
+  // si está en respaldo) sin recrear el mapa ni tocar ruta/GPS.
+  // Oscuro manual ya es Dark siempre; Satélite no cambia.
+  const prevDarkThemeRef = useRef(darkTheme)
+  useEffect(() => {
+    if (prevDarkThemeRef.current === darkTheme) return
+    prevDarkThemeRef.current = darkTheme
+    const map = mapRef.current
+    if (!map || basemapRef.current !== 'sport') return
+    stopBackgroundRetry()
+    backgroundRetryTriedRef.current = false
+    resetTileAuthErrors()
+    setStyleLoadedBoth(false)
+    setStreetsVisibleBoth(false)
+    if (fallbackStepRef.current === 1) {
+      // En respaldo: Liberty recoloreado al nuevo tema; el aviso de
+      // reintento sigue válido y Mapbox se puede reintentar a mano.
+      try { map.setStyle(LIBERTY_STYLE_URL) } catch { /* noop */ }
+    } else {
+      fallbackStepRef.current = 0
+      sportVariantRef.current = sportStyleIsMapbox() ? 'mapbox' : 'liberty'
+      setSportIsMapbox(sportStyleIsMapbox())
+      try { map.setStyle(sportStyleUrl(darkTheme)) } catch { /* noop */ }
+    }
+    armStyleTimeout()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [darkTheme])
 
   // Al volver a primer plano (encender la pantalla, volver a la app):
   // el mapa puede haber perdido su tamaño o su contexto WebGL.
@@ -799,7 +986,7 @@ export default function MapView({
       // fix: eso le quitaría el mapa de las manos.
       const lngs = guidePoints.map((p) => p.lng)
       const lats = guidePoints.map((p) => p.lat)
-      map.fitBounds([[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]], { padding: 30, maxZoom: 15, duration: 400 })
+      map.fitBounds([[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]], { padding: 30, maxZoom: Math.max(15, zoomRef.current), duration: 400 })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [points, guidePoints, drawPoints, follow])
@@ -820,6 +1007,18 @@ export default function MapView({
     map.easeTo({ center: [f.lng, f.lat], zoom: 16, duration: 600 })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusKey])
+  // Zoom tardío de Entrenar: si el GPS llega después de montar
+  // (zoom 15 → 16), centra una vez en la posición conocida. No
+  // pelea con el usuario: solo al subir el zoom pedido.
+  const prevZoomRef = useRef(zoom)
+  useEffect(() => {
+    const prev = prevZoomRef.current
+    prevZoomRef.current = zoom
+    if (zoom <= prev) return
+    const map = mapRef.current
+    const target = points && points.length > 0 ? points[points.length - 1] : userPosition
+    if (map && target) map.easeTo({ center: [target.lng, target.lat], zoom, duration: 500 })
+  }, [zoom, userPosition, points])
   // La primera vez que llega un conjunto nuevo, se encuadra el mapa.
   useEffect(() => {
     const map = mapRef.current
@@ -839,10 +1038,10 @@ export default function MapView({
       fittedRef.current = key
       const lngs = list.map((m) => m.lng)
       const lats = list.map((m) => m.lat)
-      if (list.length === 1) map.easeTo({ center: [list[0].lng, list[0].lat], zoom: 15, duration: 400 })
-      else map.fitBounds([[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]], { padding: 30, maxZoom: 15, duration: 400 })
+      if (list.length === 1) map.easeTo({ center: [list[0].lng, list[0].lat], zoom: Math.max(zoomRef.current, 15), duration: 400 })
+      else map.fitBounds([[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]], { padding: 30, maxZoom: Math.max(15, zoomRef.current), duration: 400 })
     }
-  }, [markers])
+  }, [markers, mapKey])
 
   // 3D: inclinar a 55° y girar. Volver a 2D endereza (pitch 0, bearing 0).
   function toggle3d() {
@@ -883,31 +1082,31 @@ export default function MapView({
   // vuelve a intentarlo) y se arma el temporizador de respaldo por si
   // el estilo no carga; al salir de él se desarma.
   function switchBasemap(next: Basemap) {
-    // El reintento solo vivía los 8 s del aviso: tocar el chip
-    // «Deportivo» ya seleccionado también reintenta Mapbox cuando
-    // hubo respaldo (paso > 0). Sin respaldo no hace nada.
+    // Tocar «Deportivo» ya seleccionado reintenta Mapbox en segundo
+    // plano cuando hubo respaldo (paso > 0). Sin respaldo no hace nada.
     if (next === basemap) {
       if (next === 'sport' && fallbackStepRef.current > 0) retryMapbox()
       return
     }
+    stopBackgroundRetry()
+    backgroundRetryTriedRef.current = false
+    darkFallbackRef.current = false
+    clearFallbackNotice()
     setBasemap(next)
     try { localStorage.setItem(BASEMAP_KEY, next) } catch { /* sin localStorage */ }
     resetTileAuthErrors()
-    manualRetryRef.current = false
-    setRetryingMapbox(false)
     setSportIsMapbox(next === 'sport' ? sportStyleIsMapbox() : false)
+    setStyleLoadedBoth(false)
+    setStreetsVisibleBoth(false)
     const map = mapRef.current
-    if (map) map.setStyle(styleFor(next))
-    if (next === 'sport') {
-      setStyleLoadedBoth(false)
-      fallbackStepRef.current = 0
-      styleRetryRef.current = 0
-      sportVariantRef.current = sportStyleIsMapbox() ? 'mapbox' : 'liberty'
-      armStyleTimeout()
-    } else {
-      clearStyleTimer()
-      setStyleLoadedBoth(true)
+    if (map) {
+      try { map.setStyle(styleFor(next, darkThemeRef.current)) } catch { /* noop */ }
     }
+    if (next === 'sport') {
+      fallbackStepRef.current = 0
+      sportVariantRef.current = sportStyleIsMapbox() ? 'mapbox' : 'liberty'
+    }
+    armStyleTimeout()
   }
 
   if (webglFailed) {
@@ -943,18 +1142,20 @@ export default function MapView({
       {!online && offlineNote && (
         <p role="alert" className="alert alert-warning mb-2 rounded-3xl px-3 py-2 text-center text-xs font-semibold shadow-md">{offlineNote}</p>
       )}
-      <div className={`pulso-map relative w-full overflow-hidden ${immersive ? 'min-h-0 flex-1' : 'rounded-2xl border border-night/20 shadow-md shadow-night/20'}`} style={immersive ? undefined : { height }}>
-        <div ref={containerRef} className="h-full w-full" style={{ background: basemap === 'dark' ? '#0A1B2E' : '#EFEAE2' }} />
+      <div data-pulso-basemap={basemap} className={`pulso-map relative w-full overflow-hidden ${immersive ? 'min-h-0 flex-1' : 'rounded-2xl border border-night/20 shadow-md shadow-night/20'}`} style={immersive ? undefined : { height }}>
+        <div ref={containerRef} className="h-full w-full" style={{ background: basemap === 'dark' || (basemap === 'sport' && darkTheme) ? '#1E141D' : '#FFF9F0' }} />
         {contextLost && (
           <div className="absolute inset-0 z-20 flex items-center justify-center bg-night/80 p-4 text-center text-sm font-semibold text-white">
             🔄 Recuperando el mapa… tu ruta se sigue grabando con GPS.
           </div>
         )}
-        {/* Carga inicial del estilo: la primera vez tarda unos segundos
-            (los tiles vectoriales vienen en camino). No es un error. */}
-        {online && !styleLoaded && !webglFailed && (
-          <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#EFEAE2]/90 p-4 text-center text-sm font-bold text-night">
-            🗺️ Cargando mapa…
+        {/* Carga de calles: pastilla pequeña NO bloqueante a la
+            derecha de Capas. Controles, brújula y atribución sólidos
+            y tocables; se apaga con el primer tile real. */}
+        {online && !streetsVisible && !webglFailed && (
+          <div role="status" className="pulso-map-loading-pill absolute left-[104px] top-2 z-20 flex items-center gap-2 rounded-full bg-base-100 px-3 py-1.5 shadow-lg">
+            <span aria-hidden="true" className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-base-300 border-t-primary motion-reduce:animate-none" />
+            <span className="text-[11px] font-bold text-base-content">Cargando calles…</span>
           </div>
         )}
         {/* Aviso de respaldo: textos cortos de una línea a 320 px
@@ -971,14 +1172,14 @@ export default function MapView({
             reintentaba). */}
         {fallbackNotice && (
           <div
-            className={`absolute left-1/2 z-30 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1 rounded-full bg-night/90 py-1.5 pl-3 pr-1.5 shadow-lg ${statsCardFloating ? 'bottom-[14rem]' : showFollowBtn ? 'bottom-[7rem]' : 'bottom-[4.5rem]'}`}>
+            className={`absolute left-1/2 z-30 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1 rounded-3xl bg-night/90 py-1.5 pl-3 pr-1.5 shadow-lg ${statsCardFloating ? 'bottom-[14rem]' : showFollowBtn ? 'bottom-[7rem]' : 'bottom-[4.5rem]'}`}>
             <button type="button" onClick={onFallbackNoticeTap}
-              className="min-w-0 text-center text-[11px] font-bold text-white">
+              className="flex min-h-11 min-w-0 items-center text-center text-[11px] font-bold text-white">
               {fallbackNotice}
             </button>
             <button type="button" aria-label="Cerrar aviso"
               onClick={(e) => { e.stopPropagation(); clearFallbackNotice() }}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/15 text-xs font-black text-white">
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/15 text-xs font-black text-white">
               ✕
             </button>
           </div>
@@ -988,11 +1189,11 @@ export default function MapView({
             tocar el aviso no hacía nada. Ocupa el mismo hueco del
             aviso (misma posición bottom, por encima de la fila de
             atribución) y se quita sola al cargar Mapbox, al expirar
-            los 45 s o al cambiar de fondo. */}
+            el reintento o al cambiar de fondo. */}
         {retryingMapbox && (
           <div role="status"
             className={`absolute left-1/2 z-30 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-2 rounded-full bg-night/90 px-3 py-1.5 shadow-lg ${statsCardFloating ? 'bottom-[14rem]' : showFollowBtn ? 'bottom-[7rem]' : 'bottom-[4.5rem]'}`}>
-            <span aria-hidden="true" className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+            <span aria-hidden="true" className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-white/30 border-t-white motion-reduce:animate-none" />
             <span className="text-[11px] font-bold text-white">Reintentando Mapbox…</span>
           </div>
         )}
@@ -1087,7 +1288,7 @@ export default function MapView({
             ~95-110 px a bottom-12), la fila sube a bottom-[11rem]
             para quedar visible sin taparla. */}
         <div className={`absolute right-2 z-10 flex items-end gap-1.5 ${statsCardFloating ? 'bottom-[11rem]' : showFollowBtn ? 'bottom-[4.5rem]' : 'bottom-8'}`}>
-          {basemap === 'sport' && sportIsMapbox && (
+          {((basemap === 'sport' && sportIsMapbox) || (basemap === 'dark' && sportStyleIsMapbox())) && (
             <span className="pulso-mapbox-badge flex items-center gap-1.5 rounded-full px-2 py-2 text-[10px] font-bold shadow-lg">
               {/* Wordmark oficial de Mapbox (icono + texto): paths
                   literales de mapbox-gl-js (mapbox-gl.css,
@@ -1146,7 +1347,7 @@ export default function MapView({
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-night/10 text-sm font-black">✕</button>
           </div>
           <ul className="mt-2 space-y-1.5 text-[11px] font-semibold leading-snug">
-            <li><a href="https://www.mapbox.com/" target="_blank" rel="noreferrer">Mapbox</a> — fondo deportivo (Streets v12)</li>
+            <li><a href="https://www.mapbox.com/" target="_blank" rel="noreferrer">Mapbox</a> — fondo deportivo (Streets v12 / Dark v11)</li>
             <li>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> — datos del mapa base</li>
             <li><a href="https://www.esri.com/" target="_blank" rel="noreferrer">Esri</a> — satélite (World Imagery)</li>
             <li><a href="https://www.maxar.com/" target="_blank" rel="noreferrer">Maxar</a> — imágenes de satélite</li>

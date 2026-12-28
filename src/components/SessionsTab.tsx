@@ -503,6 +503,7 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
             <Suspense fallback={<div className="flex h-full items-center justify-center bg-base-200 text-sm font-bold text-base-content">🗺️ Cargando mapa…</div>}>
               <MapView
                 center={mapCenter}
+                zoom={15}
                 markers={[...markers, ...youMarker, ...(showLive ? liveTrainersToMarkers(liveTrainers, profile.id) : [])]}
                 offlineNote="📶 Sin internet: el mapa necesita internet para cargar las calles."
                 immersive
