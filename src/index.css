@@ -246,12 +246,28 @@ html:has(.pulso-main-gps) { scroll-padding-bottom: calc(var(--pulso-nav-h) + var
 /* El mapa vive dentro de su propio contenedor: sus controles no deben
    tapar el encabezado ni la navegación de la app. */
 .pulso-map { position: relative; z-index: 0; }
-/* Fondo claro (estilo deportivo): antes de que carguen los tiles el
-   mapa no se ve oscuro. */
-.pulso-map .maplibregl-canvas { background: #FFF9F0; }
-html[data-theme='pulso-dark'] .pulso-map .maplibregl-canvas,
-.pulso-map[data-pulso-basemap='dark'] .maplibregl-canvas { background: #1E141D; }
-.pulso-map[data-pulso-basemap='satellite'] .maplibregl-canvas { background: #24303A; }
+/* Fondo de carga según tema: marfil/ciruela con puntos PULSO muy
+   suaves, para que Sesiones no se vea como una hoja vacía mientras
+   llegan los tiles. El canvas va transparente hasta que el estilo
+   dibuja su propio fondo. */
+.pulso-map,
+.pulso-map-loading-bg {
+  background-color: #FFF9F0;
+  background-image: radial-gradient(circle, rgba(214, 51, 108, .10) 1px, transparent 1.5px);
+  background-size: 24px 24px;
+}
+html[data-theme='pulso-dark'] .pulso-map,
+html[data-theme='pulso-dark'] .pulso-map-loading-bg,
+.pulso-map[data-pulso-basemap='dark'] {
+  background-color: #1E141D;
+  background-image: radial-gradient(circle, rgba(240, 98, 146, .14) 1px, transparent 1.5px);
+}
+.pulso-map[data-pulso-basemap='satellite'],
+html[data-theme='pulso-dark'] .pulso-map[data-pulso-basemap='satellite'] {
+  background-color: #24303A;
+  background-image: radial-gradient(circle, rgba(255, 255, 255, .10) 1px, transparent 1.5px);
+}
+.pulso-map .maplibregl-canvas { background: transparent; }
 /* Pastilla «Cargando calles…»: a la derecha de Capas; en inmersivo
    baja con la columna izquierda (96px) para no quedar bajo la
    pastilla flotante de Sesiones/Rutas ni sobre la hoja superior. */
@@ -332,6 +348,7 @@ html[data-theme='pulso-dark'] .pulso-map .maplibregl-canvas,
   bottom: calc(var(--pulso-nav-h) + var(--pulso-music-h) + env(safe-area-inset-bottom, 0px));
   background: var(--pulso-bg, #FFF9F0);
 }
+.pulso-map-immersive-hidden { display: none !important; }
 .pulso-map-immersive-gps {
   bottom: calc(var(--pulso-nav-h) + var(--pulso-music-h) + var(--pulso-gps-h) + env(safe-area-inset-bottom, 0px));
 }

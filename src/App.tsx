@@ -184,6 +184,40 @@ export default function App() {
   // z-40. El encabezado y la navegación no se tocan: el contenedor
   // inmersivo es fixed y los tapa solo mientras está abierto.
   const [mapImmersive, setMapImmersive] = useState(false)
+  // Sesiones queda montada tras la primera visita (oculta con CSS):
+  // su mapa no se destruye ni recarga estilo/tiles al cambiar de
+  // pestaña. No se monta al arrancar para no competir con Inicio.
+  const [sessionsVisited, setSessionsVisited] = useState(false)
+  // Precarga Mapbox en idle tras cargar la app: solo estilo, sprite,
+  // un rango de glifos y TileJSON, sin tiles (cuota consciente).
+  // No corre grabando GPS ni con ahorro de datos/red muy lenta.
+  useEffect(() => {
+    if (loading || !profile || activity.gps?.active || !navigator.onLine) return
+    const conn = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection
+    if (conn?.saveData || conn?.effectiveType === 'slow-2g' || conn?.effectiveType === '2g') return
+    let cancelled = false
+    let idleId: number | null = null
+    const delayId = window.setTimeout(() => {
+      const run = () => {
+        if (cancelled) return
+        void import('./lib/mapPreload').then((m) => {
+          // Si empezó a grabar GPS (o cambió el tema) mientras el
+          // chunk bajaba, la limpieza ya canceló: no precargar.
+          if (!cancelled) return m.preloadMapboxStyle(dark)
+          return undefined
+        }).catch(() => undefined)
+      }
+      const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback
+      if (ric) idleId = ric(run, { timeout: 5000 })
+      else run()
+    }, 2500)
+    return () => {
+      cancelled = true
+      window.clearTimeout(delayId)
+      const cic = (window as Window & { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback
+      if (idleId !== null && cic) cic(idleId)
+    }
+  }, [loading, profile, dark, activity.gps?.active])
   // B5 + pulido 1.0.19: el dock real (#pulso-music) mide ~88 px
   // (mini-barra con SeekBar, más la barrita GPS si graba), así que
   // el contenido quedaba tapado detrás con la reserva vieja. Se
@@ -232,6 +266,7 @@ export default function App() {
   const [perfilView, setPerfilView] = useState<'perfil' | 'admin'>('perfil')
   function goTab(t: Tab) {
     if (t !== tab) haptic(10)
+    if (t === 'sesiones') setSessionsVisited(true)
     if (t === 'mas') {
       setMasView('menu')
       setComunidadView('publicaciones')
@@ -719,9 +754,9 @@ export default function App() {
             <Home profile={profile} sessions={sessions} workouts={workouts} posts={posts} onRefresh={loadAll} guest={guest} onNeedAccount={() => setGuestGate(true)} onGoSessions={() => goTab('sesiones')} onGoTrain={() => goTab('entrenar')} backButtonRef={feedBackRef} gpsActive={activity.gps?.active === true} />
           </div>
         )}
-        {tab === 'sesiones' && (
-          <div className="pulso-tab-in">
-            <SessionsTab key={sessionsKey} profile={profile} sessions={sessions} onRefresh={loadAll} createSignal={createSignal} onCreateConsumed={() => setCreateSignal(0)} guest={guest} onNeedAccount={() => setGuestGate(true)} gpsActive={activity.gps?.active === true} onMapImmersiveChange={setMapImmersive} backButtonRef={sessionsBackRef} />
+        {(tab === 'sesiones' || sessionsVisited) && (
+          <div className={`pulso-tab-in ${tab === 'sesiones' ? '' : 'hidden'}`} aria-hidden={tab !== 'sesiones'} inert={tab !== 'sesiones'}>
+            <SessionsTab key={sessionsKey} profile={profile} sessions={sessions} onRefresh={loadAll} createSignal={createSignal} onCreateConsumed={() => setCreateSignal(0)} guest={guest} onNeedAccount={() => setGuestGate(true)} gpsActive={activity.gps?.active === true} active={tab === 'sesiones'} onMapImmersiveChange={setMapImmersive} backButtonRef={sessionsBackRef} />
           </div>
         )}
         {tab === 'retos' && (

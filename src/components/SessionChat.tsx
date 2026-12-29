@@ -20,6 +20,7 @@ export default function SessionChat({
   profileName,
   isParticipant,
   isAdmin = false,
+  active = true,
 }: {
   sessionId: string
   profileId: string
@@ -27,6 +28,9 @@ export default function SessionChat({
   isParticipant: boolean
   /** El admin también puede borrar mensajes de otros (moderación). */
   isAdmin?: boolean
+  /** Pestaña Sesiones visible: oculta, se corta Realtime/polling y
+   *  al volver se recarga; el borrador se conserva. */
+  active?: boolean
 }) {
   const [messages, setMessages] = useState<SessionMessage[]>([])
   const [draft, setDraft] = useState('')
@@ -35,15 +39,20 @@ export default function SessionChat({
   const [err, setErr] = useState('')
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
+  const loadedSessionRef = useRef<string | null>(null)
 
   useEffect(() => {
+    if (!active) return
     let alive = true
     setLoading(true)
     setErr('')
-    setMessages([])
+    if (loadedSessionRef.current !== sessionId) setMessages([])
     void listSessionMessages(sessionId)
       .then((list) => {
-        if (alive) setMessages(list)
+        if (alive) {
+          loadedSessionRef.current = sessionId
+          setMessages(list)
+        }
       })
       .catch((e) => {
         if (alive) setErr(e instanceof Error ? e.message : 'No se pudo cargar el chat.')
@@ -60,12 +69,12 @@ export default function SessionChat({
       alive = false
       unsubscribe()
     }
-  }, [sessionId])
+  }, [sessionId, active])
 
   // Baja sola al último mensaje cuando llega uno nuevo.
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages])
+    if (active) bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages, active])
 
   async function send(e: React.FormEvent) {
     e.preventDefault()

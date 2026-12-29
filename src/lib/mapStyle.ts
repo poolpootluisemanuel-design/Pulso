@@ -137,6 +137,13 @@ export const SPORT_FALLBACK: Basemap = 'satellite'
  *  (precarga fuera de pantalla, sin tapar el respaldo). */
 export const STYLE_LOAD_TIMEOUT_MS = 9000
 
+/** Espera total si el estilo Mapbox YA llegó (style.load) pero los
+ *  tiles tardan en LTE: Mapbox está respondiendo, así que se le da
+ *  hasta ~20 s desde que empezó la carga antes de caer a Liberty.
+ *  Si ni el estilo llegó, manda STYLE_LOAD_TIMEOUT_MS (9 s). Solo
+ *  un tile real cancela la espera; style.load no confirma calles. */
+export const STYLE_LOADED_TILE_TIMEOUT_MS = 20000
+
 /** Espera del reintento de Mapbox en segundo plano (precarga fuera
  *  de pantalla mientras Liberty sigue visible). Más larga que la
  *  inicial porque no bloquea nada: si Mapbox termina de cargar en

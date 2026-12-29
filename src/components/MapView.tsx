@@ -7,10 +7,12 @@
 // - Carga no bloqueante: pastilla pequeña «Cargando calles…» que se
 //   apaga con el primer tile real (sourcedata con tile);
 //   controles y atribución sólidos desde el inicio.
-// - Respaldo honesto en 9 s: si Mapbox no dibuja calles, pasa a
-//   OpenFreeMap Liberty con aviso «Mapbox tardó; usando mapa de
-//   respaldo. Toca para reintentar.» y reintenta Mapbox una vez en
-//   segundo plano (precarga fuera de pantalla, Liberty visible);
+// - Respaldo honesto adaptativo: 9 s si ni el estilo Mapbox llegó;
+//   si style.load ya llegó, hasta ~20 s totales esperando el primer
+//   tile real. Después pasa a OpenFreeMap Liberty con aviso corto
+//   y reintenta Mapbox una vez en segundo plano, pero solo cuando
+//   Liberty ya dibujó tiles (precarga fuera de pantalla, sin
+//   competir con el respaldo visible);
 //   si Liberty tampoco dibuja, satélite de Esri. Tocar el aviso
 //   reintenta Mapbox en segundo plano (en satélite solo lo cierra:
 //   el reintento desde ahí es el chip «Deportivo»).
@@ -57,6 +59,7 @@ import {
   START_MARKER_COLOR,
   styleFor,
   STYLE_LOAD_TIMEOUT_MS,
+  STYLE_LOADED_TILE_TIMEOUT_MS,
 } from '../lib/mapStyle'
 import type { Basemap } from '../lib/mapStyle'
 import { initialDarkTheme } from '../lib/theme'
@@ -328,7 +331,8 @@ export default function MapView({
     return () => mo.disconnect()
   }, [])
   // Carga y respaldo en cadena Mapbox → Liberty → satélite: pastilla
-  // pequeña hasta el primer tile real; si no dibuja en 9 s, o
+  // pequeña hasta el primer tile real; si no dibuja en 9 s (o en
+  // ~20 s totales cuando el estilo Mapbox ya llegó), o
   // acumula 3 tiles 401/403 o 6 de red, pasa al siguiente fondo con
   // aviso honesto. La grabación GPS vive fuera y no se afecta.
   const [, setStyleLoaded] = useState(false)
@@ -365,9 +369,15 @@ export default function MapView({
   const tileNetworkErrorCountRef = useRef(0)
   const streetsVisibleRef = useRef(false)
   // Tile confirmado (solo sourcedata con tile): solo esto cancela
-  // el watchdog de 9 s y apaga la pastilla. style.load sin tiles
-  // no confirma calles (idle tampoco: ocurre con tiles errored).
+  // el watchdog y apaga la pastilla. style.load sin tiles no
+  // confirma calles (idle tampoco: ocurre con tiles errored), pero
+  // sí extiende la espera Mapbox de 9 s a ~20 s totales.
   const tilesConfirmedRef = useRef(false)
+  const styleWaitStartedAtRef = useRef(0)
+  const styleWaitExtendedRef = useRef(false)
+  // Reintento Mapbox esperando a que Liberty dibuje su primer tile:
+  // antes arrancaba a los 1.5 s y competía por el mismo LTE.
+  const pendingBackgroundRetryRef = useRef<{ manual: boolean } | null>(null)
   const darkFallbackRef = useRef(false)
   // Reintento de Mapbox en segundo plano: mapa precargado fuera de
   // pantalla (Liberty sigue visible y usable). Solo un intento
@@ -432,6 +442,7 @@ export default function MapView({
     tileNetworkErrorCountRef.current = 0
   }
   function stopBackgroundRetry() {
+    pendingBackgroundRetryRef.current = null
     if (preloadDelayRef.current !== null) {
       window.clearTimeout(preloadDelayRef.current)
       preloadDelayRef.current = null
@@ -463,6 +474,15 @@ export default function MapView({
       }
       return
     }
+    // No competir con Liberty: el reintento espera su primer tile.
+    // Si Liberty ya dibujó (tilesConfirmed), arranca de inmediato.
+    if (fallbackStepRef.current === 1 && !tilesConfirmedRef.current) {
+      pendingBackgroundRetryRef.current = { manual: manual || pendingBackgroundRetryRef.current?.manual === true }
+      manualRetryRef.current = pendingBackgroundRetryRef.current.manual
+      if (manualRetryRef.current) setRetryingMapbox(true)
+      return
+    }
+    pendingBackgroundRetryRef.current = null
     const main = mapRef.current
     const host = containerRef.current?.parentElement
     if (!main || !host) return
@@ -488,7 +508,7 @@ export default function MapView({
       })
     } catch {
       stopBackgroundRetry()
-      if (manual) showFallbackNotice('Mapbox tardó; usando mapa de respaldo. Toca para reintentar.', true)
+      if (manual) showFallbackNotice('Respaldo activo · Reintentar Mapbox', true)
       return
     }
     preloadMapRef.current = preload
@@ -502,7 +522,7 @@ export default function MapView({
       fallbackStepRef.current = 1
       sportVariantRef.current = 'liberty'
       setSportIsMapbox(false)
-      showFallbackNotice('Mapbox tardó; usando mapa de respaldo. Toca para reintentar.', true)
+      showFallbackNotice('Respaldo activo · Reintentar Mapbox', true)
     }
     const succeed = () => {
       if (settled || !styleReady) return
@@ -561,8 +581,8 @@ export default function MapView({
       // segundo plano (precarga fuera de pantalla, Liberty visible).
       showFallbackNotice(
         reason === 'auth'
-          ? 'Mapbox rechazó la conexión; usando mapa de respaldo. Toca para reintentar.'
-          : 'Mapbox tardó; usando mapa de respaldo. Toca para reintentar.',
+          ? 'Mapbox rechazó · Reintentar'
+          : 'Respaldo activo · Reintentar Mapbox',
         true,
       )
       if (map) {
@@ -570,21 +590,19 @@ export default function MapView({
       }
       // Si Liberty tampoco dibuja en 9 s, el temporizador pasa a satélite.
       armStyleTimeout()
-      // Un solo reintento automático de Mapbox en segundo plano,
-      // con una pausa corta para no competir con la carga de Liberty.
+      // Un solo reintento automático de Mapbox en segundo plano.
+      // Queda pendiente hasta que Liberty confirme un tile real:
+      // así no compite por LTE con el respaldo que Luis está viendo.
       if (!backgroundRetryTriedRef.current) {
         backgroundRetryTriedRef.current = true
-        preloadDelayRef.current = window.setTimeout(() => {
-          preloadDelayRef.current = null
-          startBackgroundMapboxRetry(manualRetryRef.current)
-        }, 1500)
+        startBackgroundMapboxRetry(manualRetryRef.current)
       }
       return
     }
     stopBackgroundRetry()
     fallbackStepRef.current = 2
     setSportIsMapbox(false)
-    showFallbackNotice('Mapa deportivo no cargó; usando satélite.')
+    showFallbackNotice('Respaldo: satélite')
     setBasemap(SPORT_FALLBACK)
     // No se persiste: fue caída automática, al remontar vuelve Deportivo/Mapbox principal.
     if (map) {
@@ -596,7 +614,7 @@ export default function MapView({
       setStreetsVisibleBoth(true)
     }, STYLE_LOAD_TIMEOUT_MS)
   }
-  function armStyleTimeout() {
+  function scheduleStyleTimeout(delayMs: number) {
     clearStyleTimer()
     styleTimerRef.current = window.setTimeout(() => {
       if (tilesConfirmedRef.current) return
@@ -606,7 +624,7 @@ export default function MapView({
         darkFallbackRef.current = true
         setStyleLoadedBoth(false)
         setStreetsVisibleBoth(false)
-        showFallbackNotice('Mapbox oscuro no cargó; usando oscuro de respaldo.')
+        showFallbackNotice('Oscuro de respaldo activo')
         const map = mapRef.current
         if (map) {
           try { map.setStyle(darkFallbackStyle()) } catch { /* noop */ }
@@ -624,7 +642,26 @@ export default function MapView({
         setStyleLoadedBoth(true)
         setStreetsVisibleBoth(true)
       }
-    }, STYLE_LOAD_TIMEOUT_MS)
+    }, Math.max(0, delayMs))
+  }
+  function armStyleTimeout() {
+    styleWaitStartedAtRef.current = Date.now()
+    styleWaitExtendedRef.current = false
+    scheduleStyleTimeout(STYLE_LOAD_TIMEOUT_MS)
+  }
+  // style.load prueba que Mapbox responde, no que haya calles: se
+  // extiende el watchdog hasta ~20 s totales y el primer tile real
+  // sigue siendo lo único que lo cancela. Liberty/satélite no se
+  // extienden: su respaldo debe llegar en 9 s.
+  function extendStyleWaitAfterStyleLoad() {
+    if (tilesConfirmedRef.current || styleWaitExtendedRef.current || styleTimerRef.current === null) return
+    const waitingMapbox =
+      (basemapRef.current === 'sport' && sportVariantRef.current === 'mapbox') ||
+      (basemapRef.current === 'dark' && sportStyleIsMapbox() && !darkFallbackRef.current)
+    if (!waitingMapbox) return
+    styleWaitExtendedRef.current = true
+    const elapsed = Date.now() - styleWaitStartedAtRef.current
+    scheduleStyleTimeout(STYLE_LOADED_TILE_TIMEOUT_MS - elapsed)
   }
   // Reintento MANUAL de Mapbox (tocar el aviso o el chip
   // «Deportivo»): precarga fuera de pantalla; Liberty sigue visible
@@ -737,8 +774,10 @@ export default function MapView({
     // Oscuro manual siempre ciruela). También se dispara al cambiar
     // de fondo o de tema con setStyle.
     map.on('style.load', () => {
-      // No cancela el watchdog: sin tile confirmado en 9 s igual
-      // hay respaldo (estilo cargado con tiles colgados = vacío).
+      // No cancela el watchdog ni confirma calles. Si es Mapbox,
+      // extiende la espera hasta ~20 s totales: el estilo llegó y
+      // solo faltan tiles en LTE.
+      extendStyleWaitAfterStyleLoad()
       resetTileAuthErrors()
       setStyleLoadedBoth(true)
       // La pastilla sigue hasta el primer tile real (sourcedata).
@@ -760,6 +799,16 @@ export default function MapView({
         clearStyleTimer()
         setStreetsVisibleBoth(true)
         setStyleLoadedBoth(true)
+        // Liberty ya dibuja: ahora sí puede reintentar Mapbox en
+        // segundo plano sin robarle ancho de banda al respaldo.
+        const pending = pendingBackgroundRetryRef.current
+        if (pending && basemapRef.current === 'sport' && fallbackStepRef.current === 1) {
+          pendingBackgroundRetryRef.current = null
+          preloadDelayRef.current = window.setTimeout(() => {
+            preloadDelayRef.current = null
+            startBackgroundMapboxRetry(pending.manual)
+          }, 400)
+        }
       }
     })
     // Errores: 401/403 de tile cuentan siempre (token/cuota); los de
@@ -776,7 +825,7 @@ export default function MapView({
           clearStyleTimer()
           setStyleLoadedBoth(false)
           setStreetsVisibleBoth(false)
-          showFallbackNotice('Mapbox oscuro no cargó; usando oscuro de respaldo.')
+          showFallbackNotice('Oscuro de respaldo activo')
           try { map.setStyle(darkFallbackStyle()) } catch { /* noop */ }
           armStyleTimeout()
         }
@@ -1143,7 +1192,7 @@ export default function MapView({
         <p role="alert" className="alert alert-warning mb-2 rounded-3xl px-3 py-2 text-center text-xs font-semibold shadow-md">{offlineNote}</p>
       )}
       <div data-pulso-basemap={basemap} className={`pulso-map relative w-full overflow-hidden ${immersive ? 'min-h-0 flex-1' : 'rounded-2xl border border-night/20 shadow-md shadow-night/20'}`} style={immersive ? undefined : { height }}>
-        <div ref={containerRef} className="h-full w-full" style={{ background: basemap === 'dark' || (basemap === 'sport' && darkTheme) ? '#1E141D' : '#FFF9F0' }} />
+        <div ref={containerRef} className="h-full w-full" />
         {contextLost && (
           <div className="absolute inset-0 z-20 flex items-center justify-center bg-night/80 p-4 text-center text-sm font-semibold text-white">
             🔄 Recuperando el mapa… tu ruta se sigue grabando con GPS.
@@ -1172,14 +1221,14 @@ export default function MapView({
             reintentaba). */}
         {fallbackNotice && (
           <div
-            className={`absolute left-1/2 z-30 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1 rounded-3xl bg-night/90 py-1.5 pl-3 pr-1.5 shadow-lg ${statsCardFloating ? 'bottom-[14rem]' : showFollowBtn ? 'bottom-[7rem]' : 'bottom-[4.5rem]'}`}>
+            className={`absolute left-1/2 z-30 flex w-max max-w-[min(300px,calc(100%-1rem))] -translate-x-1/2 items-center gap-0.5 rounded-full bg-night/90 py-0.5 pl-3 pr-0.5 shadow-lg ${statsCardFloating ? 'bottom-[14rem]' : showFollowBtn ? 'bottom-[7rem]' : 'bottom-[4.5rem]'}`}>
             <button type="button" onClick={onFallbackNoticeTap}
-              className="flex min-h-11 min-w-0 items-center text-center text-[11px] font-bold text-white">
+              className="flex min-h-11 min-w-0 items-center whitespace-nowrap text-center text-[11px] font-bold text-white">
               {fallbackNotice}
             </button>
             <button type="button" aria-label="Cerrar aviso"
               onClick={(e) => { e.stopPropagation(); clearFallbackNotice() }}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/15 text-xs font-black text-white">
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/15 text-xs font-black text-white">
               ✕
             </button>
           </div>

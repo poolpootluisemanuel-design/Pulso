@@ -43,7 +43,7 @@ export interface SessionsBackHandle {
   closeChat: () => void
 }
 
-export default function SessionsTab({ profile, sessions, onRefresh, createSignal = 0, onCreateConsumed, guest = false, onNeedAccount, gpsActive = false, onMapImmersiveChange, backButtonRef }: { profile: Profile; sessions: SessionItem[]; onRefresh: () => void; createSignal?: number; /** Consume la señal tras atenderla (auditor 1.0.19): sin esto, al remontar la pestaña la hoja/formulario saltaba solo. */ onCreateConsumed?: () => void; guest?: boolean; onNeedAccount?: () => void; gpsActive?: boolean; onMapImmersiveChange?: (active: boolean) => void; backButtonRef?: MutableRefObject<SessionsBackHandle | null> }) {
+export default function SessionsTab({ profile, sessions, onRefresh, createSignal = 0, onCreateConsumed, guest = false, onNeedAccount, gpsActive = false, active = true, onMapImmersiveChange, backButtonRef }: { profile: Profile; sessions: SessionItem[]; onRefresh: () => void; createSignal?: number; /** Pestaña visible: Sesiones queda montada oculta para no recargar el mapa; efectos vivos solo con active. */ active?: boolean; /** Consume la señal tras atenderla (auditor 1.0.19): sin esto, al remontar la pestaña la hoja/formulario saltaba solo. */ onCreateConsumed?: () => void; guest?: boolean; onNeedAccount?: () => void; gpsActive?: boolean; onMapImmersiveChange?: (active: boolean) => void; backButtonRef?: MutableRefObject<SessionsBackHandle | null> }) {
   const [showForm, setShowForm] = useState(false)
   // Maqueta final Fase 1: hoja inferior de distancia como primer
   // paso de crear sesión. La distancia se guarda en `notes` (la
@@ -112,6 +112,10 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
   const [showLive, setShowLive] = useState(true)
   // Vista Lista / Mapa y ubicación del lugar al crear la sesión.
   const [view, setView] = useState<'lista' | 'mapa'>('lista')
+  // Una vez abierto, el mapa inmersivo queda montado y solo se
+  // oculta con CSS al volver a Lista o cambiar de pestaña. Así no
+  // repite estilo/tiles ni pierde centro, zoom o fondo elegido.
+  const [mapMounted, setMapMounted] = useState(false)
   // Botón atrás (T3.1): cerrar el mapa es solo volver la vista a
   // 'lista'. Antes se remontaba SessionsTab y se perdían el borrador
   // de crear (que vive fuera del condicional de vista), el chat
@@ -126,20 +130,20 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
   useEffect(() => {
     if (!backButtonRef) return
     backButtonRef.current = {
-      closeMap: () => setView('lista'),
-      hasChat: openChatId !== null,
-      closeChat: () => setOpenChatId(null),
+      closeMap: () => { if (active) setView('lista') },
+      hasChat: active && openChatId !== null,
+      closeChat: () => { if (active) setOpenChatId(null) },
     }
     return () => { backButtonRef.current = null }
-  }, [backButtonRef, openChatId])
+  }, [backButtonRef, openChatId, active])
   // Estado de la hoja inferior inmersiva (contraída / media /
   // expandida). Empieza en media, como antes.
   const [sheetState, setSheetState] = useState<SheetState>('medium')
   // Suscripción al mapa en vivo: solo en vista mapa.
   useEffect(() => {
-    if (view !== 'mapa') return
+    if (!active || view !== 'mapa') return
     return subscribeLiveTrainers(setLiveTrainers)
-  }, [view])
+  }, [active, view])
   // Centro del mapa: GPS del usuario si ya dio permiso, si no su zona
   // (Isla Mujeres si es su zona), nunca siempre Cancún centro.
   const [gpsCenter, setGpsCenter] = useState<{ lat: number; lng: number } | null>(null)
@@ -150,6 +154,7 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
   // Al abrir el mapa, intenta centrar en el GPS si el permiso ya está
   // concedido (sin preguntar de nuevo); si no, centra en su zona.
   function openMap() {
+    setMapMounted(true)
     setView('mapa')
     if (!('geolocation' in navigator)) return
     const nav = navigator as Navigator & { permissions?: { query: (o: { name: string }) => Promise<{ state: string }> } }
@@ -284,7 +289,7 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
   // centrado en la zona elegida y la lista desplegable vacía con
   // «Crear sesión» se ven igual que con sesiones. Las rutas viven
   // en su propia pestaña.
-  const showImmersiveMap = view === 'mapa'
+  const showImmersiveMap = active && view === 'mapa'
   // Avisar a App (esconde el FAB "+" que el overlay taparía) y
   // bloquear el scroll de la página detrás mientras el mapa inmersivo
   // está abierto.
@@ -321,6 +326,7 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
     // estuviera apuntado. Mismo loadRsvps/rsvpRequested: cada
     // sesión se pide una vez hasta que falle (sin duplicar entre
     // Lista y Mapa).
+    if (!active) return
     const ids = view === 'mapa' ? withCoordsKey : sessionsKey
     for (const id of ids.split(',').filter(Boolean)) {
       if (rsvps[id] === undefined && !rsvpRequested.current.has(id)) {
@@ -331,7 +337,7 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
     // loadRsvps es estable en la práctica (solo usa setters);
     // rsvps entra para no re-pedir lo ya cargado.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, withCoordsKey, sessionsKey, rsvps])
+  }, [active, view, withCoordsKey, sessionsKey, rsvps])
 
   // Abrir la lista de arriba colapsa la hoja inferior para que el
   // mapa no quede en franja; al cerrarla vuelve como estaba (si
@@ -497,10 +503,14 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
           atribución de MapLibre queda visible justo encima de la hoja,
           nunca tapada. En escritorio la hoja es panel lateral. Se sale
           con ← Lista; + Crear sale del mapa y abre el formulario. */}
-      {showImmersiveMap && (
-        <div className={`pulso-map-immersive ${gpsActive ? 'pulso-map-immersive-gps' : ''}`}>
+      {mapMounted && (
+        <div
+          className={`pulso-map-immersive ${gpsActive ? 'pulso-map-immersive-gps' : ''} ${showImmersiveMap ? '' : 'pulso-map-immersive-hidden'}`}
+          aria-hidden={!showImmersiveMap}
+          inert={!showImmersiveMap}
+        >
           <div className="relative min-h-0 flex-1">
-            <Suspense fallback={<div className="flex h-full items-center justify-center bg-base-200 text-sm font-bold text-base-content">🗺️ Cargando mapa…</div>}>
+            <Suspense fallback={<div className="pulso-map-loading-bg flex h-full items-center justify-center text-sm font-bold text-base-content">🗺️ Cargando mapa…</div>}>
               <MapView
                 center={mapCenter}
                 zoom={15}
@@ -761,6 +771,7 @@ export default function SessionsTab({ profile, sessions, onRefresh, createSignal
                   profileName={profile.name}
                   isParticipant={isParticipant}
                   isAdmin={profile.is_admin === true}
+                  active={active}
                 />
               </div>
             </MapBottomSheet>
