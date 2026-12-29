@@ -188,36 +188,6 @@ export default function App() {
   // su mapa no se destruye ni recarga estilo/tiles al cambiar de
   // pestaña. No se monta al arrancar para no competir con Inicio.
   const [sessionsVisited, setSessionsVisited] = useState(false)
-  // Precarga Mapbox en idle tras cargar la app: solo estilo, sprite,
-  // un rango de glifos y TileJSON, sin tiles (cuota consciente).
-  // No corre grabando GPS ni con ahorro de datos/red muy lenta.
-  useEffect(() => {
-    if (loading || !profile || activity.gps?.active || !navigator.onLine) return
-    const conn = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection
-    if (conn?.saveData || conn?.effectiveType === 'slow-2g' || conn?.effectiveType === '2g') return
-    let cancelled = false
-    let idleId: number | null = null
-    const delayId = window.setTimeout(() => {
-      const run = () => {
-        if (cancelled) return
-        void import('./lib/mapPreload').then((m) => {
-          // Si empezó a grabar GPS (o cambió el tema) mientras el
-          // chunk bajaba, la limpieza ya canceló: no precargar.
-          if (!cancelled) return m.preloadMapboxStyle(dark)
-          return undefined
-        }).catch(() => undefined)
-      }
-      const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback
-      if (ric) idleId = ric(run, { timeout: 5000 })
-      else run()
-    }, 2500)
-    return () => {
-      cancelled = true
-      window.clearTimeout(delayId)
-      const cic = (window as Window & { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback
-      if (idleId !== null && cic) cic(idleId)
-    }
-  }, [loading, profile, dark, activity.gps?.active])
   // B5 + pulido 1.0.19: el dock real (#pulso-music) mide ~88 px
   // (mini-barra con SeekBar, más la barrita GPS si graba), así que
   // el contenido quedaba tapado detrás con la reserva vieja. Se

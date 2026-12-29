@@ -1101,7 +1101,7 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
         follow
         focus={nav?.nearestPoint}
         focusKey={focusKey}
-        defaultBasemap={guide?.zone === 'Isla Mujeres' ? 'satellite' : 'dark'}
+        gpsRecording={status === 'recording' || status === 'paused'}
         offlineNote="📶 Sin internet: el mapa no carga las calles, pero tu ruta se sigue grabando con GPS."
         immersive
         statsCardFloating={statsCardFloating}
