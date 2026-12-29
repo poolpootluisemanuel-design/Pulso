@@ -144,11 +144,19 @@ export const STYLE_LOAD_TIMEOUT_MS = 9000
  *  un tile real cancela la espera; style.load no confirma calles. */
 export const STYLE_LOADED_TILE_TIMEOUT_MS = 20000
 
-/** Espera del reintento de Mapbox en segundo plano (precarga fuera
- *  de pantalla mientras Liberty sigue visible). Más larga que la
- *  inicial porque no bloquea nada: si Mapbox termina de cargar en
- *  ese tiempo, el mapa cambia solo al fondo principal. */
-export const MAPBOX_BACKGROUND_RETRY_TIMEOUT_MS = 25000
+/** Espera de cada reintento de Mapbox en segundo plano (precarga
+ *  fuera de pantalla mientras Liberty sigue visible). Más larga que
+ *  la inicial porque no bloquea nada: si Mapbox dibuja un tile real
+ *  en ese tiempo, el mapa cambia solo al fondo principal. */
+export const MAPBOX_BACKGROUND_RETRY_TIMEOUT_MS = 45000
+
+/** Mapbox es el fondo principal: tras caer a Liberty se insiste en
+ *  segundo plano, pero con tope para no drenar datos/batería. */
+export const MAPBOX_BACKGROUND_RETRY_MAX_ATTEMPTS = 5
+
+/** Pausa antes de los intentos 2..5. Crece para dar aire a LTE y
+ *  no competir con el respaldo que Luis está viendo. */
+export const MAPBOX_BACKGROUND_RETRY_DELAYS_MS = [5000, 15000, 30000, 60000] as const
 
 // Colores PULSO para la cartografía y las rutas.
 export const ROUTE_CASING_COLOR = '#FFFFFF'

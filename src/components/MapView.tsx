@@ -10,9 +10,10 @@
 // - Respaldo honesto adaptativo: 9 s si ni el estilo Mapbox llegó;
 //   si style.load ya llegó, hasta ~20 s totales esperando el primer
 //   tile real. Después pasa a OpenFreeMap Liberty con aviso corto
-//   y reintenta Mapbox una vez en segundo plano, pero solo cuando
-//   Liberty ya dibujó tiles (precarga fuera de pantalla, sin
-//   competir con el respaldo visible);
+//   y reintenta Mapbox en segundo plano hasta 5 veces (45 s por
+//   intento, pausas crecientes), pero solo cuando Liberty ya dibujó
+//   tiles (precarga fuera de pantalla, sin competir con el respaldo
+//   visible); al primer tile real cambia solo a Mapbox.
 //   si Liberty tampoco dibuja, satélite de Esri. Tocar el aviso
 //   reintenta Mapbox en segundo plano (en satélite solo lo cierra:
 //   el reintento desde ahí es el chip «Deportivo»).
@@ -46,6 +47,8 @@ import {
   GUIDE_COLOR,
   GUIDE_WIDTH,
   LIBERTY_STYLE_URL,
+  MAPBOX_BACKGROUND_RETRY_DELAYS_MS,
+  MAPBOX_BACKGROUND_RETRY_MAX_ATTEMPTS,
   MAPBOX_BACKGROUND_RETRY_TIMEOUT_MS,
   mapboxTransformRequest,
   resolveInitialBasemap,
@@ -226,6 +229,9 @@ export default function MapView({
   onMapClick?: (p: MapPoint) => void
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
+  // Solo el mapa realmente visible reintenta Mapbox: Entrenar y
+  // Sesiones quedan montados ocultos y no deben multiplicar ciclos.
+  const mapVisibleRef = useRef(false)
   const zoomRef = useRef(zoom)
   zoomRef.current = zoom
   const mapRef = useRef<maplibregl.Map | null>(null)
@@ -347,6 +353,7 @@ export default function MapView({
   // estado de manualRetryRef, solo para pintar; la lógica sigue
   // mandando por el ref.
   const [retryingMapbox, setRetryingMapbox] = useState(false)
+  const [mapboxRetryWaiting, setMapboxRetryWaiting] = useState(false)
   // ¿El fondo deportivo activo es Mapbox? (para la atribución: el
   // logo de Mapbox y «Improve this map» solo se muestran con Mapbox).
   // Espejo en estado de sportVariantRef, que manda en el respaldo.
@@ -380,9 +387,15 @@ export default function MapView({
   const pendingBackgroundRetryRef = useRef<{ manual: boolean } | null>(null)
   const darkFallbackRef = useRef(false)
   // Reintento de Mapbox en segundo plano: mapa precargado fuera de
-  // pantalla (Liberty sigue visible y usable). Solo un intento
-  // automático por caída al respaldo; tocar el aviso reintenta a mano.
-  const backgroundRetryTriedRef = useRef(false)
+  // pantalla (Liberty sigue visible y usable). Hasta 5 intentos
+  // automáticos por caída al respaldo; tocar el aviso promueve el
+  // ciclo a manual o lo reinicia si ya terminó. Auth (401/403)
+  // bloquea el ciclo automático hasta un toque manual.
+  const backgroundRetryAttemptsRef = useRef(0)
+  const backgroundRetryAuthBlockedRef = useRef(false)
+  const backgroundRetryGenerationRef = useRef(0)
+  const fallbackNoticeDismissedRef = useRef(false)
+  const preserveRetryOnRecreateRef = useRef(false)
   const preloadMapRef = useRef<maplibregl.Map | null>(null)
   const preloadElRef = useRef<HTMLDivElement | null>(null)
   const preloadTimerRef = useRef<number | null>(null)
@@ -441,7 +454,14 @@ export default function MapView({
     tileAuthErrorCountRef.current = 0
     tileNetworkErrorCountRef.current = 0
   }
+  function resetBackgroundRetryCycle() {
+    backgroundRetryAttemptsRef.current = 0
+    backgroundRetryAuthBlockedRef.current = false
+  }
   function stopBackgroundRetry() {
+    // Invalida callbacks de una precarga anterior: cambiar de fondo,
+    // tema o desmontar no debe resucitar el ciclo por un evento tardío.
+    backgroundRetryGenerationRef.current += 1
     pendingBackgroundRetryRef.current = null
     if (preloadDelayRef.current !== null) {
       window.clearTimeout(preloadDelayRef.current)
@@ -461,33 +481,121 @@ export default function MapView({
     }
     manualRetryRef.current = false
     setRetryingMapbox(false)
+    setMapboxRetryWaiting(false)
   }
-  // Precarga Mapbox fuera de pantalla sin tapar Liberty. Si termina
-  // (estilo + tiles en caché), el mapa principal cambia solo a
-  // Mapbox; si no, Liberty queda intacto y vuelve el aviso honesto.
+  function pauseBackgroundRetryForUnavailable() {
+    if (basemapRef.current !== 'sport' || fallbackStepRef.current !== 1) return
+    const manual = manualRetryRef.current || pendingBackgroundRetryRef.current?.manual === true
+    if (preloadMapRef.current) {
+      // El intento ya había arrancado, pero perder conexión/primer
+      // plano no debe consumirlo: se cancela y se devuelve el conteo.
+      backgroundRetryGenerationRef.current += 1
+      if (preloadTimerRef.current !== null) {
+        window.clearTimeout(preloadTimerRef.current)
+        preloadTimerRef.current = null
+      }
+      try { preloadMapRef.current.remove() } catch { /* noop */ }
+      preloadMapRef.current = null
+      if (preloadElRef.current) {
+        preloadElRef.current.remove()
+        preloadElRef.current = null
+      }
+      backgroundRetryAttemptsRef.current = Math.max(0, backgroundRetryAttemptsRef.current - 1)
+      queueBackgroundRetry(manual)
+      return
+    }
+    if (preloadDelayRef.current !== null) {
+      window.clearTimeout(preloadDelayRef.current)
+      preloadDelayRef.current = null
+      queueBackgroundRetry(manual)
+    }
+  }
+  function backgroundRetryNotice() {
+    if (backgroundRetryAuthBlockedRef.current) return 'Mapbox rechazó · Reintentar'
+    return backgroundRetryAttemptsRef.current < MAPBOX_BACKGROUND_RETRY_MAX_ATTEMPTS
+      ? 'Respaldo activo · Reintentando Mapbox'
+      : 'Respaldo activo · Reintentar Mapbox'
+  }
+  function showBackgroundRetryNotice() {
+    if (!fallbackNoticeDismissedRef.current) showFallbackNotice(backgroundRetryNotice(), true)
+  }
+  function queueBackgroundRetry(manual: boolean) {
+    pendingBackgroundRetryRef.current = {
+      manual: manual || pendingBackgroundRetryRef.current?.manual === true,
+    }
+    manualRetryRef.current = pendingBackgroundRetryRef.current.manual
+    if (manualRetryRef.current) {
+      setRetryingMapbox(true)
+      setMapboxRetryWaiting(true)
+    }
+  }
+  function scheduleNextBackgroundRetry(manual: boolean) {
+    if (
+      basemapRef.current !== 'sport' ||
+      fallbackStepRef.current !== 1 ||
+      backgroundRetryAuthBlockedRef.current ||
+      backgroundRetryAttemptsRef.current >= MAPBOX_BACKGROUND_RETRY_MAX_ATTEMPTS
+    ) {
+      showBackgroundRetryNotice()
+      return
+    }
+    const delay = MAPBOX_BACKGROUND_RETRY_DELAYS_MS[
+      Math.min(backgroundRetryAttemptsRef.current - 1, MAPBOX_BACKGROUND_RETRY_DELAYS_MS.length - 1)
+    ] ?? 60000
+    manualRetryRef.current = manual
+    if (manual) {
+      setRetryingMapbox(true)
+      setMapboxRetryWaiting(true)
+    }
+    showBackgroundRetryNotice()
+    const generation = backgroundRetryGenerationRef.current
+    preloadDelayRef.current = window.setTimeout(() => {
+      preloadDelayRef.current = null
+      if (generation !== backgroundRetryGenerationRef.current) return
+      startBackgroundMapboxRetry(manual || manualRetryRef.current)
+    }, delay)
+  }
+  // Precarga Mapbox fuera de pantalla sin tapar Liberty. Si dibuja
+  // un tile real, el mapa principal cambia solo a Mapbox; si falla
+  // por red/timeout, programa el siguiente intento con pausa mayor.
+  // Auth no se reintenta solo: insistir contra 401/403 no arregla
+  // token/cuota y solo gasta datos.
   function startBackgroundMapboxRetry(manual: boolean) {
-    if (!sportStyleIsMapbox() || basemapRef.current !== 'sport') return
+    if (!sportStyleIsMapbox() || basemapRef.current !== 'sport' || fallbackStepRef.current !== 1) return
+    if (backgroundRetryAuthBlockedRef.current && !manual) return
     if (preloadMapRef.current || preloadDelayRef.current !== null) {
+      // Ya hay intento activo/programado: el toque manual solo lo
+      // promueve a visible, no crea otro ni deja un pendiente huérfano.
       if (manual) {
         manualRetryRef.current = true
         setRetryingMapbox(true)
+        if (preloadDelayRef.current !== null) setMapboxRetryWaiting(true)
       }
       return
     }
-    // No competir con Liberty: el reintento espera su primer tile.
-    // Si Liberty ya dibujó (tilesConfirmed), arranca de inmediato.
-    if (fallbackStepRef.current === 1 && !tilesConfirmedRef.current) {
-      pendingBackgroundRetryRef.current = { manual: manual || pendingBackgroundRetryRef.current?.manual === true }
-      manualRetryRef.current = pendingBackgroundRetryRef.current.manual
-      if (manualRetryRef.current) setRetryingMapbox(true)
+    if (pendingBackgroundRetryRef.current) {
+      if (manual) queueBackgroundRetry(true)
       return
     }
-    pendingBackgroundRetryRef.current = null
+    if (backgroundRetryAttemptsRef.current >= MAPBOX_BACKGROUND_RETRY_MAX_ATTEMPTS) {
+      showBackgroundRetryNotice()
+      return
+    }
+    // No competir con Liberty ni gastar intentos sin conexión o con
+    // la app oculta: queda pendiente y se reanuda al dibujar Liberty,
+    // volver la conexión o regresar a primer plano.
+    if (!tilesConfirmedRef.current || !navigator.onLine || document.visibilityState !== 'visible' || !mapVisibleRef.current) {
+      queueBackgroundRetry(manual)
+      return
+    }
     const main = mapRef.current
     const host = containerRef.current?.parentElement
     if (!main || !host) return
+    backgroundRetryAttemptsRef.current += 1
+    const generation = backgroundRetryGenerationRef.current
     manualRetryRef.current = manual
     if (manual) setRetryingMapbox(true)
+    setMapboxRetryWaiting(false)
     const el = document.createElement('div')
     el.setAttribute('aria-hidden', 'true')
     el.style.cssText = 'position:absolute;width:320px;height:320px;left:-10000px;top:0;opacity:0;pointer-events:none;'
@@ -507,31 +615,54 @@ export default function MapView({
         interactive: false,
       })
     } catch {
-      stopBackgroundRetry()
-      if (manual) showFallbackNotice('Respaldo activo · Reintentar Mapbox', true)
+      // Falla local al crear la precarga: cuenta como intento y sigue
+      // el ciclo con pausa, sin tocar Liberty ni GPS.
+      preloadElRef.current = null
+      el.remove()
+      scheduleNextBackgroundRetry(manual)
       return
     }
     preloadMapRef.current = preload
     let styleReady = false
     let settled = false
-    const fail = () => {
-      if (settled) return
+    const isCurrent = () => generation === backgroundRetryGenerationRef.current
+    const fail = (auth = false) => {
+      if (settled || !isCurrent()) return
       settled = true
-      stopBackgroundRetry()
-      if (basemapRef.current !== 'sport') return
-      fallbackStepRef.current = 1
+      const wasManual = manualRetryRef.current
+      // Limpia solo esta precarga; no invalida el ciclo que sigue.
+      if (preloadTimerRef.current !== null) {
+        window.clearTimeout(preloadTimerRef.current)
+        preloadTimerRef.current = null
+      }
+      if (preloadMapRef.current === preload) preloadMapRef.current = null
+      try { preload.remove() } catch { /* noop */ }
+      if (preloadElRef.current === el) preloadElRef.current = null
+      el.remove()
+      manualRetryRef.current = false
+      setRetryingMapbox(false)
+      setMapboxRetryWaiting(false)
+      if (basemapRef.current !== 'sport' || fallbackStepRef.current !== 1) return
       sportVariantRef.current = 'liberty'
       setSportIsMapbox(false)
-      showFallbackNotice('Respaldo activo · Reintentar Mapbox', true)
+      if (auth) {
+        backgroundRetryAuthBlockedRef.current = true
+        showBackgroundRetryNotice()
+        return
+      }
+      scheduleNextBackgroundRetry(wasManual)
     }
     const succeed = () => {
-      if (settled || !styleReady) return
+      if (settled || !styleReady || !isCurrent()) return
       settled = true
       stopBackgroundRetry()
-      if (basemapRef.current !== 'sport') return
+      // No reiniciar intentos aquí: si el mapa principal vuelve a
+      // caer, el mismo incidente sigue contando hasta el tope de 5
+      // y no oscila Mapbox↔Liberty sin fin. El contador se limpia
+      // cuando el principal confirma un tile Mapbox real.
+      if (basemapRef.current !== 'sport' || fallbackStepRef.current !== 1) return
       clearFallbackNotice()
       resetTileAuthErrors()
-      backgroundRetryTriedRef.current = false
       fallbackStepRef.current = 0
       sportVariantRef.current = 'mapbox'
       setSportIsMapbox(true)
@@ -551,16 +682,17 @@ export default function MapView({
     preload.on('error', (e) => {
       const ev = e as unknown as { tile?: unknown; error?: { status?: number; message?: string } }
       if (ev.tile) {
-        if (ev.error?.status === 401 || ev.error?.status === 403) fail()
+        if (ev.error?.status === 401 || ev.error?.status === 403) fail(true)
         else {
           preloadTileErrors += 1
           if (preloadTileErrors >= TILE_NETWORK_ERROR_LIMIT) fail()
         }
         return
       }
-      if (ev.error?.status !== undefined || /style|sprite|glyph/i.test(ev.error?.message || '')) fail()
+      if (ev.error?.status === 401 || ev.error?.status === 403) fail(true)
+      else if (ev.error?.status !== undefined || /style|sprite|glyph/i.test(ev.error?.message || '')) fail()
     })
-    preloadTimerRef.current = window.setTimeout(fail, MAPBOX_BACKGROUND_RETRY_TIMEOUT_MS)
+    preloadTimerRef.current = window.setTimeout(() => fail(), MAPBOX_BACKGROUND_RETRY_TIMEOUT_MS)
   }
   /** Motivo del respaldo al fondo siguiente (para el aviso corto):
    *  'timeout' = no dibujó calles en 9 s; 'auth' = Mapbox devolvió
@@ -577,29 +709,27 @@ export default function MapView({
       fallbackStepRef.current = 1
       sportVariantRef.current = 'liberty'
       setSportIsMapbox(false)
+      // Conservar intentos del incidente: una precarga que ganó y
+      // un principal que volvió a caer no estrenan otros 5 intentos.
+      fallbackNoticeDismissedRef.current = false
+      backgroundRetryAuthBlockedRef.current = reason === 'auth'
       // Aviso honesto y persistente: tocarlo reintenta Mapbox en
       // segundo plano (precarga fuera de pantalla, Liberty visible).
-      showFallbackNotice(
-        reason === 'auth'
-          ? 'Mapbox rechazó · Reintentar'
-          : 'Respaldo activo · Reintentar Mapbox',
-        true,
-      )
+      showFallbackNotice(backgroundRetryNotice(), true)
       if (map) {
         try { map.setStyle(LIBERTY_STYLE_URL) } catch { /* noop */ }
       }
       // Si Liberty tampoco dibuja en 9 s, el temporizador pasa a satélite.
       armStyleTimeout()
-      // Un solo reintento automático de Mapbox en segundo plano.
-      // Queda pendiente hasta que Liberty confirme un tile real:
-      // así no compite por LTE con el respaldo que Luis está viendo.
-      if (!backgroundRetryTriedRef.current) {
-        backgroundRetryTriedRef.current = true
-        startBackgroundMapboxRetry(manualRetryRef.current)
-      }
+      // Mapbox prioritario: hasta 5 reintentos automáticos en segundo
+      // plano. Quedan pendientes hasta que Liberty confirme un tile
+      // real, para no competir por LTE con el respaldo visible.
+      // Auth no entra al ciclo automático.
+      if (reason !== 'auth') startBackgroundMapboxRetry(false)
       return
     }
     stopBackgroundRetry()
+    resetBackgroundRetryCycle()
     fallbackStepRef.current = 2
     setSportIsMapbox(false)
     showFallbackNotice('Respaldo: satélite')
@@ -618,6 +748,16 @@ export default function MapView({
     clearStyleTimer()
     styleTimerRef.current = window.setTimeout(() => {
       if (tilesConfirmedRef.current) return
+      if (
+        basemapRef.current === 'sport' &&
+        fallbackStepRef.current < 2 &&
+        (!navigator.onLine || document.visibilityState !== 'visible' || !mapVisibleRef.current)
+      ) {
+        // Sin conexión/primer plano/visibilidad no se castiga al
+        // fondo actual ni se borra el pendiente Mapbox: se rearma.
+        scheduleStyleTimeout(STYLE_LOAD_TIMEOUT_MS)
+        return
+      }
       if (basemapRef.current === 'dark' && sportStyleIsMapbox() && !darkFallbackRef.current) {
         // Oscuro manual Mapbox sin tiles: cae a Esri oscuro con aviso,
         // no queda ciruela vacío. No se persiste la elección manual.
@@ -663,14 +803,19 @@ export default function MapView({
     const elapsed = Date.now() - styleWaitStartedAtRef.current
     scheduleStyleTimeout(STYLE_LOADED_TILE_TIMEOUT_MS - elapsed)
   }
-  // Reintento MANUAL de Mapbox (tocar el aviso o el chip
-  // «Deportivo»): precarga fuera de pantalla; Liberty sigue visible
-  // y usable, con pastilla «Reintentando Mapbox…». Sin token, el
-  // deportivo es Liberty y se recarga directo con la pastilla pequeña.
+  // Reintento MANUAL de Mapbox (tocar el aviso o «Deportivo»):
+  // precarga fuera de pantalla; Liberty sigue visible y usable, con
+  // pastilla «Reintentando Mapbox…». Si ya hay ciclo activo lo
+  // promueve a manual; si terminó o estaba bloqueado por auth, lo
+  // reinicia. Desde satélite vuelve primero a Liberty visible.
+  // Sin token, el deportivo es Liberty y se recarga directo.
   function retryMapbox() {
+    fallbackNoticeDismissedRef.current = false
     clearFallbackNotice()
     resetTileAuthErrors()
     if (!sportStyleIsMapbox()) {
+      stopBackgroundRetry()
+      resetBackgroundRetryCycle()
       fallbackStepRef.current = 0
       sportVariantRef.current = 'liberty'
       setSportIsMapbox(false)
@@ -682,6 +827,29 @@ export default function MapView({
       }
       armStyleTimeout()
       return
+    }
+    if (fallbackStepRef.current >= 2) {
+      stopBackgroundRetry()
+      resetBackgroundRetryCycle()
+      fallbackStepRef.current = 1
+      sportVariantRef.current = 'liberty'
+      setSportIsMapbox(false)
+      setStyleLoadedBoth(false)
+      setStreetsVisibleBoth(false)
+      const map = mapRef.current
+      if (map) {
+        try { map.setStyle(LIBERTY_STYLE_URL) } catch { /* noop */ }
+      }
+      armStyleTimeout()
+    } else if (
+      !preloadMapRef.current &&
+      preloadDelayRef.current === null &&
+      !pendingBackgroundRetryRef.current &&
+      (backgroundRetryAuthBlockedRef.current ||
+        backgroundRetryAttemptsRef.current >= MAPBOX_BACKGROUND_RETRY_MAX_ATTEMPTS ||
+        backgroundRetryAttemptsRef.current > 0)
+    ) {
+      resetBackgroundRetryCycle()
     }
     startBackgroundMapboxRetry(true)
   }
@@ -714,14 +882,59 @@ export default function MapView({
   onMapClickRef.current = onMapClick
 
   useEffect(() => {
-    const goOnline = () => setOnline(true)
-    const goOffline = () => setOnline(false)
+    const goOnline = () => {
+      setOnline(true)
+      if (basemapRef.current === 'sport' && fallbackStepRef.current === 1 && !tilesConfirmedRef.current) {
+        scheduleStyleTimeout(STYLE_LOAD_TIMEOUT_MS)
+      }
+      const pending = pendingBackgroundRetryRef.current
+      if (pending && tilesConfirmedRef.current && document.visibilityState === 'visible' && mapVisibleRef.current) {
+        pendingBackgroundRetryRef.current = null
+        startBackgroundMapboxRetry(pending.manual)
+      }
+    }
+    const goOffline = () => {
+      setOnline(false)
+      pauseBackgroundRetryForUnavailable()
+    }
     window.addEventListener('online', goOnline)
     window.addEventListener('offline', goOffline)
     return () => {
       window.removeEventListener('online', goOnline)
       window.removeEventListener('offline', goOffline)
     }
+  }, [])
+
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    const applyVisibility = (visible: boolean) => {
+      const wasVisible = mapVisibleRef.current
+      mapVisibleRef.current = visible
+      if (!visible) {
+        pauseBackgroundRetryForUnavailable()
+        return
+      }
+      if (wasVisible) return
+      if (basemapRef.current === 'sport' && fallbackStepRef.current === 1 && !tilesConfirmedRef.current) {
+        scheduleStyleTimeout(STYLE_LOAD_TIMEOUT_MS)
+      }
+      const pending = pendingBackgroundRetryRef.current
+      if (pending && tilesConfirmedRef.current && navigator.onLine && document.visibilityState === 'visible') {
+        pendingBackgroundRetryRef.current = null
+        startBackgroundMapboxRetry(pending.manual || manualRetryRef.current)
+      }
+    }
+    const rect = el.getBoundingClientRect()
+    applyVisibility(rect.width > 0 && rect.height > 0)
+    if (typeof IntersectionObserver === 'undefined') return
+    const io = new IntersectionObserver(
+      (entries) => applyVisibility(entries.some((e) => e.isIntersecting && e.intersectionRatio > 0)),
+      { threshold: 0.01 },
+    )
+    io.observe(el)
+    return () => io.disconnect()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // Crear el mapa una sola vez (o de nuevo si se fuerza con mapKey
@@ -795,6 +1008,9 @@ export default function MapView({
       if (e.sourceId === 'route' || e.sourceId === 'guide' || e.sourceId === 'draw') return
       if (e.tile) {
         resetTileAuthErrors()
+        if (basemapRef.current === 'sport' && sportVariantRef.current === 'mapbox' && fallbackStepRef.current === 0) {
+          resetBackgroundRetryCycle()
+        }
         tilesConfirmedRef.current = true
         clearStyleTimer()
         setStreetsVisibleBoth(true)
@@ -806,7 +1022,7 @@ export default function MapView({
           pendingBackgroundRetryRef.current = null
           preloadDelayRef.current = window.setTimeout(() => {
             preloadDelayRef.current = null
-            startBackgroundMapboxRetry(pending.manual)
+            startBackgroundMapboxRetry(pending.manual || manualRetryRef.current)
           }, 400)
         }
       }
@@ -844,7 +1060,9 @@ export default function MapView({
         return
       }
       const msg = ev.error?.message || ''
-      if (ev.error?.status !== undefined || /style|sprite|glyph/i.test(msg)) {
+      if (ev.error?.status === 401 || ev.error?.status === 403) {
+        fallbackToNext('auth')
+      } else if (ev.error?.status !== undefined || /style|sprite|glyph/i.test(msg)) {
         fallbackToNext('error')
       }
     })
@@ -929,8 +1147,14 @@ export default function MapView({
     return () => {
       ro.disconnect()
       clearStyleTimer()
-      stopBackgroundRetry()
-      clearFallbackNotice()
+      if (preserveRetryOnRecreateRef.current) {
+        // Recreación interna por WebGL: el pendiente Mapbox y su
+        // aviso sobreviven; Liberty nuevo reanuda al dibujar tile.
+        preserveRetryOnRecreateRef.current = false
+      } else {
+        stopBackgroundRetry()
+        clearFallbackNotice()
+      }
       map.remove()
       mapRef.current = null
       markersRef.current = []
@@ -951,15 +1175,19 @@ export default function MapView({
     prevDarkThemeRef.current = darkTheme
     const map = mapRef.current
     if (!map || basemapRef.current !== 'sport') return
+    const authBlocked = backgroundRetryAuthBlockedRef.current
     stopBackgroundRetry()
-    backgroundRetryTriedRef.current = false
+    resetBackgroundRetryCycle()
+    fallbackNoticeDismissedRef.current = false
+    backgroundRetryAuthBlockedRef.current = authBlocked
     resetTileAuthErrors()
     setStyleLoadedBoth(false)
     setStreetsVisibleBoth(false)
     if (fallbackStepRef.current === 1) {
-      // En respaldo: Liberty recoloreado al nuevo tema; el aviso de
-      // reintento sigue válido y Mapbox se puede reintentar a mano.
+      // En respaldo: Liberty recoloreado al nuevo tema y ciclo Mapbox
+      // nuevo para ese tema, pendiente hasta que Liberty dibuje.
       try { map.setStyle(LIBERTY_STYLE_URL) } catch { /* noop */ }
+      if (!authBlocked) startBackgroundMapboxRetry(false)
     } else {
       fallbackStepRef.current = 0
       sportVariantRef.current = sportStyleIsMapbox() ? 'mapbox' : 'liberty'
@@ -980,7 +1208,10 @@ export default function MapView({
   // regreso a primer plano en la WebView de Android.
   useEffect(() => {
     const onVisible = () => {
-      if (document.visibilityState !== 'visible') return
+      if (document.visibilityState !== 'visible') {
+        pauseBackgroundRetryForUnavailable()
+        return
+      }
       const map = mapRef.current
       if (map) {
         try { map.resize() } catch { /* noop */ }
@@ -988,7 +1219,20 @@ export default function MapView({
       if (contextLostRef.current) {
         contextLostRef.current = false
         setContextLost(false)
+        preserveRetryOnRecreateRef.current =
+          basemapRef.current === 'sport' &&
+          fallbackStepRef.current === 1 &&
+          pendingBackgroundRetryRef.current !== null
         setMapKey((k) => k + 1)
+        return
+      }
+      if (basemapRef.current === 'sport' && fallbackStepRef.current === 1 && !tilesConfirmedRef.current) {
+        scheduleStyleTimeout(STYLE_LOAD_TIMEOUT_MS)
+      }
+      const pending = pendingBackgroundRetryRef.current
+      if (pending && tilesConfirmedRef.current && navigator.onLine && mapVisibleRef.current) {
+        pendingBackgroundRetryRef.current = null
+        startBackgroundMapboxRetry(pending.manual)
       }
     }
     document.addEventListener('visibilitychange', onVisible)
@@ -1137,8 +1381,19 @@ export default function MapView({
       if (next === 'sport' && fallbackStepRef.current > 0) retryMapbox()
       return
     }
+    if (next === 'sport' && fallbackStepRef.current >= 2) {
+      // Satélite automático → Deportivo: primero Liberty visible y
+      // Mapbox precargado detrás, no Mapbox directo en primer plano.
+      darkFallbackRef.current = false
+      setBasemap(next)
+      basemapRef.current = next
+      try { localStorage.setItem(BASEMAP_KEY, next) } catch { /* sin localStorage */ }
+      retryMapbox()
+      return
+    }
     stopBackgroundRetry()
-    backgroundRetryTriedRef.current = false
+    resetBackgroundRetryCycle()
+    fallbackNoticeDismissedRef.current = false
     darkFallbackRef.current = false
     clearFallbackNotice()
     setBasemap(next)
@@ -1219,7 +1474,7 @@ export default function MapView({
             cierra el aviso (antes la ✕ iba dentro del botón de
             reintento y prometía cerrar lo que en realidad
             reintentaba). */}
-        {fallbackNotice && (
+        {fallbackNotice && !retryingMapbox && (
           <div
             className={`absolute left-1/2 z-30 flex w-max max-w-[min(300px,calc(100%-1rem))] -translate-x-1/2 items-center gap-0.5 rounded-full bg-night/90 py-0.5 pl-3 pr-0.5 shadow-lg ${statsCardFloating ? 'bottom-[14rem]' : showFollowBtn ? 'bottom-[7rem]' : 'bottom-[4.5rem]'}`}>
             <button type="button" onClick={onFallbackNoticeTap}
@@ -1227,7 +1482,7 @@ export default function MapView({
               {fallbackNotice}
             </button>
             <button type="button" aria-label="Cerrar aviso"
-              onClick={(e) => { e.stopPropagation(); clearFallbackNotice() }}
+              onClick={(e) => { e.stopPropagation(); fallbackNoticeDismissedRef.current = true; clearFallbackNotice() }}
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/15 text-xs font-black text-white">
               ✕
             </button>
@@ -1243,7 +1498,7 @@ export default function MapView({
           <div role="status"
             className={`absolute left-1/2 z-30 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-2 rounded-full bg-night/90 px-3 py-1.5 shadow-lg ${statsCardFloating ? 'bottom-[14rem]' : showFollowBtn ? 'bottom-[7rem]' : 'bottom-[4.5rem]'}`}>
             <span aria-hidden="true" className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-white/30 border-t-white motion-reduce:animate-none" />
-            <span className="text-[11px] font-bold text-white">Reintentando Mapbox…</span>
+            <span className="text-[11px] font-bold text-white">{mapboxRetryWaiting ? 'Mapbox en espera…' : 'Reintentando Mapbox…'}</span>
           </div>
         )}
         {/* Fondo del mapa tras el botón «Capas» (pulido 1.0.19).
