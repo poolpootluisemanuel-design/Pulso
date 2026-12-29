@@ -7,9 +7,11 @@
 // - Carga no bloqueante: pastilla pequeña «Cargando calles…» abajo a
 //   la izquierda que se apaga con el primer tile real (sourcedata con
 //   tile); controles y atribución sólidos desde el inicio.
-// - Watchdog de 12 s por intento: si el vector no dibuja calles,
-//   primero reintenta recargando el estilo (TileJSON/tiles pueden
-//   fallar una vez en LTE); solo al agotar reintentos pasa a satélite
+// - Watchdog progresivo (1.0.39): revisión a los 12 s; con avance
+//   (style.load/sourcedata/errores no fatales) el intento se extiende
+//   hasta ~25 s totales sin recargar ni descartar progreso. Sin
+//   avance reintenta recargando el estilo dentro de ese presupuesto;
+//   solo al agotarlo pasa a satélite
 //   con aviso tocable «Sin calles por ahora · Reintentar calles». El
 //   respaldo automático nunca se persiste en pulso_map_basemap. Sin
 //   red no se cambia a satélite (también fallaría): fondo
@@ -47,6 +49,14 @@ import {
   VECTOR_RETRY_DELAYS_MS,
 } from '../lib/mapStyle'
 import type { Basemap } from '../lib/mapStyle'
+import {
+  getStoredTileTemplate,
+  invalidateTileTemplate,
+  recordMapDiag,
+  retryFitsDeadline,
+  STYLE_LOAD_MAX_MS,
+  watchdogAction,
+} from '../lib/map/mapLoad'
 import { initialDarkTheme } from '../lib/theme'
 
 export type { Basemap }
@@ -364,6 +374,15 @@ export default function MapView({
   const styleTimerRef = useRef<number | null>(null)
   const vectorRetryCountRef = useRef(0)
   const vectorRetryTimerRef = useRef<number | null>(null)
+  // Reloj del incidente vectorial (1.0.39): tiempo VISIBLE acumulado
+  // desde que se empezó a cargar calles sin confirmar. Ocultar la
+  // pestaña/app lo pausa; focus/pageshow no lo reinicia. Con avance
+  // el watchdog extiende hasta STYLE_LOAD_MAX_MS en vez de recargar.
+  const incidentElapsedBaseRef = useRef(0)
+  const incidentVisibleSinceRef = useRef<number | null>(null)
+  const progressRef = useRef(false)
+  const attemptRef = useRef(0)
+  const templateFallbackTriedRef = useRef(false)
   const fallbackNoticeTimerRef = useRef<number | null>(null)
   const pitch3dRef = useRef(false)
   // Puntos actuales para re-dibujar la ruta cuando cambia el estilo
@@ -397,6 +416,41 @@ export default function MapView({
   function resetVectorRetries() {
     clearVectorRetryTimer()
     vectorRetryCountRef.current = 0
+  }
+  function incidentElapsedMs(): number {
+    const since = incidentVisibleSinceRef.current
+    return incidentElapsedBaseRef.current + (since === null ? 0 : Date.now() - since)
+  }
+  function pauseIncidentClock() {
+    if (incidentVisibleSinceRef.current !== null) {
+      incidentElapsedBaseRef.current += Date.now() - incidentVisibleSinceRef.current
+      incidentVisibleSinceRef.current = null
+    }
+  }
+  function resumeIncidentClock() {
+    if (incidentVisibleSinceRef.current === null && !tilesConfirmedRef.current) {
+      incidentVisibleSinceRef.current = Date.now()
+    }
+  }
+  /** Nuevo incidente: presupuesto de 25 s desde cero (crear mapa,
+   *  reintento manual, cambio de fondo). */
+  function resetIncident() {
+    incidentElapsedBaseRef.current = 0
+    incidentVisibleSinceRef.current = null
+    progressRef.current = false
+    attemptRef.current = 1
+    templateFallbackTriedRef.current = false
+  }
+  /** Avance real sin tile todavía: el servidor responde y el estilo
+   *  vive; el watchdog extenderá en vez de descartar el progreso. */
+  function markProgress(kind: string) {
+    if (progressRef.current || tilesConfirmedRef.current) return
+    progressRef.current = true
+    recordMapDiag('avance', {
+      ms: incidentElapsedMs(),
+      attempt: attemptRef.current,
+      note: kind,
+    })
   }
   function showFallbackNotice(msg: string, persistent = false) {
     if (fallbackNoticeTimerRef.current !== null) {
@@ -540,17 +594,19 @@ export default function MapView({
     showFallbackNotice('Sin conexión · Reintentar calles', true)
   }
   // Reintento automático del vector: un fallo transitorio de
-  // TileJSON/tiles (status 0 en LTE) o un watchdog vencido no debe
-  // mandar directo a satélite. Recargar con diff:false vuelve a
-  // pedir TileJSON/sprite/tiles conservando cámara y marcadores;
-  // ruta/guía se reponen en style.load. Devuelve false si ya se
-  // agotaron los reintentos (ahí sí toca satélite).
+  // TileJSON/tiles (status 0 en LTE) o un watchdog vencido SIN avance
+  // no debe mandar directo a satélite. Recargar con diff:false vuelve
+  // a pedir TileJSON/sprite/tiles conservando cámara y marcadores;
+  // ruta/guía se reponen en style.load. Todo dentro del presupuesto
+  // de 25 s del incidente: si la espera ya no cabe, devuelve false
+  // (ahí sí toca satélite).
   function scheduleVectorRetry(delayOverride?: number): boolean {
     if (tilesConfirmedRef.current || fallbackStepRef.current >= 1) return false
     if (!isVectorBasemap(basemapRef.current)) return false
     if (vectorRetryTimerRef.current !== null) return true
     if (vectorRetryCountRef.current >= VECTOR_RETRY_DELAYS_MS.length) return false
     const delay = delayOverride ?? VECTOR_RETRY_DELAYS_MS[vectorRetryCountRef.current]
+    if (!retryFitsDeadline(incidentElapsedMs(), delay)) return false
     vectorRetryCountRef.current += 1
     clearStyleTimer()
     vectorRetryTimerRef.current = window.setTimeout(() => {
@@ -563,21 +619,37 @@ export default function MapView({
       }
       if (!isMapVisible()) return
       tileNetworkErrorCountRef.current = 0
+      progressRef.current = false
+      attemptRef.current += 1
+      recordMapDiag('reintento', { ms: incidentElapsedMs(), attempt: attemptRef.current })
       applyStyle(basemapRef.current, { forceReload: true })
-      armWatchdog()
+      armWatchdog({ force: true })
     }, delay)
     return true
   }
-  // Watchdog de 12 s por intento (spec §11.6). Sin red, oculto o en segundo
-  // plano no se castiga al fondo: se rearma al volver a ser visible.
-  function armWatchdog() {
-    clearStyleTimer()
+  // Watchdog progresivo (1.0.39): revisión a los 12 s de tiempo
+  // visible del incidente; con avance se extiende hasta 25 s totales
+  // sin recargar; sin avance reintenta dentro del presupuesto y solo
+  // al agotarlo va satélite. Sin red, oculto o en segundo plano no
+  // se castiga al fondo: el reloj se pausa y se reanuda al verse.
+  // Rearmar con un timer ya vivo no reinicia nada (focus/pageshow).
+  function armWatchdog(opts: { force?: boolean } = {}) {
     if (tilesConfirmedRef.current) return
     if (!navigator.onLine) {
       if (isVectorBasemap(basemapRef.current)) showOfflineNotice()
       return
     }
     if (!mapVisibleRef.current || document.visibilityState !== 'visible') return
+    if (styleTimerRef.current !== null && !opts.force) return
+    clearStyleTimer()
+    resumeIncidentClock()
+    const vector = isVectorBasemap(basemapRef.current)
+    const elapsed = vector ? incidentElapsedMs() : 0
+    const wait = !vector
+      ? STYLE_LOAD_TIMEOUT_MS
+      : elapsed < STYLE_LOAD_TIMEOUT_MS
+        ? STYLE_LOAD_TIMEOUT_MS - elapsed
+        : Math.max(0, STYLE_LOAD_MAX_MS - elapsed)
     styleTimerRef.current = window.setTimeout(() => {
       styleTimerRef.current = null
       if (tilesConfirmedRef.current) return
@@ -587,7 +659,22 @@ export default function MapView({
       }
       if (!mapVisibleRef.current || document.visibilityState !== 'visible') return
       if (isVectorBasemap(basemapRef.current)) {
-        if (!scheduleVectorRetry(0)) fallbackToSatellite()
+        const action = watchdogAction({
+          elapsedMs: incidentElapsedMs(),
+          progress: progressRef.current,
+          retriesLeft: VECTOR_RETRY_DELAYS_MS.length - vectorRetryCountRef.current,
+        })
+        if (action === 'extend') {
+          recordMapDiag('watchdog-extendido', {
+            ms: incidentElapsedMs(),
+            attempt: attemptRef.current,
+          })
+          armWatchdog({ force: true })
+        } else if (action === 'retry') {
+          if (!scheduleVectorRetry(0)) fallbackToSatellite()
+        } else {
+          fallbackToSatellite()
+        }
       } else if (fallbackStepRef.current >= 1 && !autoRetriedIncident) {
         // Satélite automático tampoco dibujó: una vuelta al vector
         // antes de quedarse en «Cargando satélite…» para siempre.
@@ -602,18 +689,19 @@ export default function MapView({
           showFallbackNotice('Sin satélite por ahora · Reintentar calles', true)
         }
       }
-    }, STYLE_LOAD_TIMEOUT_MS)
+    }, wait)
   }
   // Vector sin calles con red: satélite Esri con aviso tocable. La
   // preferencia guardada no se toca (respaldo nunca persistido).
   function fallbackToSatellite() {
     if (fallbackStepRef.current >= 1) return
     clearVectorRetryTimer()
+    recordMapDiag('satelite', { ms: incidentElapsedMs(), attempt: attemptRef.current })
     fallbackStepRef.current = 1
     offlineFailedRef.current = false
     showFallbackNotice('Sin calles por ahora · Reintentar calles', true)
     applyStyle('satellite')
-    armWatchdog()
+    armWatchdog({ force: true })
   }
   // Reintento manual (aviso o Capas) o automático único al recuperar
   // conexión: vuelve al vector preferido y rearma el watchdog. El
@@ -625,13 +713,18 @@ export default function MapView({
   ) {
     if (opts.manual !== false) autoRetriedIncident = false
     resetVectorRetries()
+    resetIncident()
     fallbackStepRef.current = 0
     offlineFailedRef.current = false
     preferredVectorRef.current = target
     clearFallbackNotice()
+    recordMapDiag('intento-inicio', {
+      attempt: 1,
+      note: getStoredTileTemplate() ? 'plantilla' : 'tilejson',
+    })
     applyStyle(target, { forceReload: true })
     if (!navigator.onLine) showOfflineNotice()
-    else armWatchdog()
+    else armWatchdog({ force: true })
   }
   function onFallbackNoticeTap() {
     retryStreets()
@@ -658,6 +751,7 @@ export default function MapView({
     }
     const goOffline = () => {
       setOnline(false)
+      pauseIncidentClock()
       clearStyleTimer()
       if (isVectorBasemap(basemapRef.current) && !tilesConfirmedRef.current) {
         showOfflineNotice()
@@ -684,6 +778,7 @@ export default function MapView({
       const wasVisible = mapVisibleRef.current
       mapVisibleRef.current = visible
       if (!visible) {
+        pauseIncidentClock()
         clearStyleTimer()
         clearVectorRetryTimer()
         return
@@ -767,6 +862,10 @@ export default function MapView({
       return
     }
     map.on('style.load', () => {
+      if (!tilesConfirmedRef.current) {
+        recordMapDiag('style-load', { ms: incidentElapsedMs(), attempt: attemptRef.current })
+        markProgress('style.load')
+      }
       ensureOwnLayers(map)
       applyBuildingPitch(map)
     })
@@ -775,9 +874,21 @@ export default function MapView({
     // watchdog y limpia el aviso de respaldo si el vector dibujó.
     map.on('sourcedata', (e) => {
       if (e.sourceId === 'route' || e.sourceId === 'guide' || e.sourceId === 'draw') return
-      if (!e.tile) return
+      if (!e.tile) {
+        // La fuente respondió (TileJSON/plantilla viva): avance.
+        markProgress('sourcedata')
+        return
+      }
       tileNetworkErrorCountRef.current = 0
+      if (!tilesConfirmedRef.current) {
+        recordMapDiag('primer-tile', {
+          ms: incidentElapsedMs(),
+          attempt: attemptRef.current,
+          note: isVectorBasemap(basemapRef.current) ? 'calles' : 'satelite',
+        })
+      }
       tilesConfirmedRef.current = true
+      pauseIncidentClock()
       clearStyleTimer()
       resetVectorRetries()
       setStreetsVisibleBoth(true)
@@ -819,6 +930,36 @@ export default function MapView({
         return
       }
       if (ev.tile) {
+        const status = ev.error?.status
+        // Plantilla fechada caducada (rotó en OpenFreeMap): 404/410
+        // en tiles con plantilla guardada → invalidarla y recargar
+        // una vez por incidente ya con TileJSON, sin caer a satélite.
+        if (
+          (status === 404 || status === 410) &&
+          !templateFallbackTriedRef.current &&
+          getStoredTileTemplate()
+        ) {
+          templateFallbackTriedRef.current = true
+          invalidateTileTemplate()
+          recordMapDiag('plantilla-invalida', {
+            ms: incidentElapsedMs(),
+            attempt: attemptRef.current,
+            status,
+          })
+          tileNetworkErrorCountRef.current = 0
+          progressRef.current = false
+          attemptRef.current += 1
+          applyStyle(basemapRef.current, { forceReload: true })
+          armWatchdog({ force: true })
+          return
+        }
+        markProgress('error-tile')
+        recordMapDiag('error', {
+          ms: incidentElapsedMs(),
+          attempt: attemptRef.current,
+          status,
+          note: 'tile',
+        })
         tileNetworkErrorCountRef.current += 1
         if (tileNetworkErrorCountRef.current >= TILE_NETWORK_ERROR_LIMIT) {
           if (!scheduleVectorRetry()) fallbackToSatellite()
@@ -828,16 +969,39 @@ export default function MapView({
       const msg = ev.error?.message || ''
       // Sprite/glifos/fuentes: iconos o etiquetas pueden faltar,
       // pero las calles sí dibujan; nunca castigar a satélite por eso.
-      if (/sprites?\/|glyph|fonts?\//i.test(msg)) return
+      // Sí cuentan como avance: el servidor está respondiendo.
+      if (/sprites?\/|glyph|fonts?\//i.test(msg)) {
+        markProgress('error-sprite-glifos')
+        recordMapDiag('error', {
+          ms: incidentElapsedMs(),
+          attempt: attemptRef.current,
+          status: ev.error?.status,
+          note: 'sprite-glifos',
+        })
+        return
+      }
       // TileJSON de la fuente vectorial (o cualquier error con
       // status de esa fuente): reintentar recargando el estilo.
       if (ev.sourceId === 'openmaptiles' || /tiles\.openfreemap\.org\/planet/i.test(msg)) {
+        recordMapDiag('error', {
+          ms: incidentElapsedMs(),
+          attempt: attemptRef.current,
+          status: ev.error?.status,
+          note: 'tilejson',
+        })
         if (!scheduleVectorRetry()) fallbackToSatellite()
       }
     })
     setStreetsVisibleBoth(false)
     tileNetworkErrorCountRef.current = 0
-    armWatchdog()
+    resetIncident()
+    recordMapDiag('intento-inicio', {
+      attempt: 1,
+      note: isVectorBasemap(basemapRef.current)
+        ? (getStoredTileTemplate() ? 'plantilla' : 'tilejson')
+        : 'satelite',
+    })
+    armWatchdog({ force: true })
     map.on('webglcontextlost', (e) => {
       const ev = e as unknown as { preventDefault?: () => void; originalEvent?: { preventDefault?: () => void } }
       try { ev.preventDefault?.(); ev.originalEvent?.preventDefault?.() } catch { /* noop */ }
@@ -904,6 +1068,7 @@ export default function MapView({
   useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState !== 'visible') {
+        pauseIncidentClock()
         clearStyleTimer()
         clearVectorRetryTimer()
         return
@@ -1083,15 +1248,24 @@ export default function MapView({
       return
     }
     resetVectorRetries()
+    resetIncident()
     fallbackStepRef.current = 0
     offlineFailedRef.current = false
     autoRetriedIncident = false
     clearFallbackNotice()
     try { localStorage.setItem(BASEMAP_KEY, next) } catch { /* sin localStorage */ }
     if (isVectorBasemap(next)) preferredVectorRef.current = next
+    if (!tilesConfirmedRef.current || !isVectorBasemap(next)) {
+      recordMapDiag('intento-inicio', {
+        attempt: 1,
+        note: isVectorBasemap(next)
+          ? (getStoredTileTemplate() ? 'plantilla' : 'tilejson')
+          : 'satelite',
+      })
+    }
     applyStyle(next)
     if (!navigator.onLine && isVectorBasemap(next)) showOfflineNotice()
-    else armWatchdog()
+    else armWatchdog({ force: true })
   }
 
   if (webglFailed) {

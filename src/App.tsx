@@ -36,6 +36,8 @@ import { checkForLiveUpdate, notifyLiveUpdateReady } from './lib/liveUpdates'
 import { getCurrentUser, getProfile, isAdminUser, isNetworkError, listAllWorkouts, listBusinesses, listChallenges, listPosts, listProfiles, listSessions, listWorkouts, mode, pendingSyncCount, saveProfile, syncOutbox } from './lib/store'
 import type { AuthUser, Business, Challenge, Post, Profile, SessionItem, Workout } from './lib/types'
 import type { RecommendedRoute } from './lib/routes'
+import { zoneCenter } from './lib/routes'
+import { scheduleMapWarmup } from './lib/map/mapLoad'
 import { detectZone } from './lib/utils'
 
 // Navegación principal (diseño 5 pestañas aprobado 2026-12-19,
@@ -526,6 +528,18 @@ export default function App() {
   // buena y luego la devolvía a la rota por no confirmar a tiempo).
   // appReady significa «el paquete montó», no «los datos llegaron».
   useEffect(() => { notifyLiveUpdateReady() }, [])
+
+  // Mapa frío 1.0.39: precarga idle (TileJSON/sprite/glifos +
+  // rejilla z14 de la zona) tras la carga principal, una vez por
+  // sesión y sin competir con el arranque ni pedir ubicación nueva.
+  // Así Entrenar/Sesiones abren con la caché HTTP caliente y la
+  // plantilla de tiles guardada.
+  const mapWarmupScheduledRef = useRef(false)
+  useEffect(() => {
+    if (loading || mapWarmupScheduledRef.current) return
+    mapWarmupScheduledRef.current = true
+    scheduleMapWarmup(zoneCenter(profile?.zone ?? 'Cancún centro'))
+  }, [loading, profile])
 
   // Live Updates (Capgo, Fase 1): verificar si hay paquete web nuevo
   // DESPUÉS de que la pantalla principal ya cargó. La descarga es en

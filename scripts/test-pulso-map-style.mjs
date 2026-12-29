@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   buildPulsoSportStyle,
+  isValidTileTemplate,
   nameEsExpr,
   routeColors,
   ROUTE_CASING_WIDTH,
@@ -16,6 +17,16 @@ import {
   GUIDE_CASING_WIDTH,
   GUIDE_WIDTH,
 } from '../src/lib/map/pulsoMapStyle.ts'
+import {
+  parseStoredTileTemplate,
+  retryFitsDeadline,
+  tileXY,
+  warmupTileUrls,
+  watchdogAction,
+  STYLE_LOAD_MAX_MS,
+  STYLE_LOAD_TIMEOUT_MS,
+  TILE_TEMPLATE_MAX_AGE_MS,
+} from '../src/lib/map/mapLoad.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const base = JSON.parse(readFileSync(join(root, 'src/lib/map/pulsoLibertyBase.json'), 'utf8'))
@@ -275,6 +286,66 @@ check(mapView.includes('scheduleVectorRetry'), 'MapView no reintenta el vector')
 check(mapView.includes('diff: false'), 'el reintento no fuerza recarga del estilo')
 check(mapView.includes('sprites?'), 'MapView no clasifica errores de sprite como no fatales')
 check(!mapView.includes('status !== undefined || /style|sprite|glyph'), 'vuelve el error fatal genérico de 1.0.37')
+
+// Regresión 1.0.39 (mapa frío): watchdog progresivo, plantilla
+// fechada inyectada, precarga de zona y telemetría acotada.
+check(STYLE_LOAD_TIMEOUT_MS === 12000 && STYLE_LOAD_MAX_MS === 25000, 'watchdog 12 s / techo 25 s')
+check(watchdogAction({ elapsedMs: 12000, progress: true, retriesLeft: 3 }) === 'extend', 'con avance a los 12 s se extiende, no se recarga')
+check(watchdogAction({ elapsedMs: 12000, progress: false, retriesLeft: 3 }) === 'retry', 'sin avance a los 12 s se reintenta')
+check(watchdogAction({ elapsedMs: 12000, progress: false, retriesLeft: 0 }) === 'satellite', 'sin avance ni reintentos va satélite')
+check(watchdogAction({ elapsedMs: 25000, progress: true, retriesLeft: 3 }) === 'satellite', 'al techo de 25 s va satélite aunque haya avance')
+check(retryFitsDeadline(20000, 4000) === true, 'reintento que cabe en el presupuesto')
+check(retryFitsDeadline(22000, 4000) === false, 'reintento que pasa el techo no cabe')
+check(mapView.includes('watchdogAction('), 'MapView usa la decisión progresiva')
+check(mapView.includes('pauseIncidentClock()'), 'ocultar pausa el reloj del incidente')
+check(mapView.includes('if (styleTimerRef.current !== null && !opts.force) return'), 'focus/pageshow no reinicia un watchdog armado')
+check(mapView.includes("markProgress('style.load')"), 'style.load cuenta como avance')
+check(mapView.includes("markProgress('sourcedata')"), 'sourcedata sin tile cuenta como avance')
+check(mapView.includes("markProgress('error-sprite-glifos')"), 'error sprite/glifos cuenta como avance no fatal')
+check(mapView.includes('plantilla-invalida'), '404/410 de plantilla invalida y recarga con TileJSON')
+check(mapView.includes('recordMapDiag('), 'MapView registra telemetría del mapa')
+
+const TEMPLATE = 'https://tiles.openfreemap.org/planet/20261227_080001_pt/{z}/{x}/{y}.pbf'
+check(isValidTileTemplate(TEMPLATE), 'plantilla OpenFreeMap válida')
+check(!isValidTileTemplate('https://tiles.openfreemap.org/planet/{z}/{x}/{y}.pbf'), 'plantilla sin fecha no vale (devuelve 0 bytes)')
+check(!isValidTileTemplate('https://example.com/planet/20261227/{z}/{x}/{y}.pbf'), 'plantilla de otro origen no vale')
+check(!isValidTileTemplate(null) && !isValidTileTemplate(42), 'plantilla no string no vale')
+const now = 1_800_000_000_000
+check(parseStoredTileTemplate(JSON.stringify({ template: TEMPLATE, savedAt: now - 1000 }), now) === TEMPLATE, 'plantilla guardada fresca se usa')
+check(parseStoredTileTemplate(JSON.stringify({ template: TEMPLATE, savedAt: now - TILE_TEMPLATE_MAX_AGE_MS - 1 }), now) === null, 'plantilla vieja (>7 días) no se inyecta')
+check(parseStoredTileTemplate('basura', now) === null, 'plantilla guardada corrupta no se inyecta')
+check(parseStoredTileTemplate(null, now) === null, 'sin plantilla guardada manda TileJSON')
+
+for (const dark of [false, true]) {
+  const tag = dark ? 'oscuro' : 'claro'
+  const withTemplate = buildPulsoSportStyle(base, dark, { tileTemplate: TEMPLATE })
+  check(withTemplate.sources.openmaptiles.tiles?.[0] === TEMPLATE, `${tag}: plantilla inyectada como tiles:[...]`)
+  check(!withTemplate.sources.openmaptiles.url, `${tag}: con plantilla no se espera el TileJSON`)
+  check(withTemplate.sources.openmaptiles.maxzoom === 14, `${tag}: maxzoom 14 con plantilla (sobrezoom a 19)`)
+  check(withTemplate.sources.openmaptiles.attribution.includes('OpenFreeMap'), `${tag}: atribución se conserva con plantilla`)
+  const badTemplate = buildPulsoSportStyle(base, dark, { tileTemplate: 'https://example.com/{z}/{x}/{y}.pbf' })
+  check(badTemplate.sources.openmaptiles.url === 'https://tiles.openfreemap.org/planet', `${tag}: plantilla inválida cae a TileJSON`)
+  check(!badTemplate.sources.openmaptiles.tiles, `${tag}: plantilla inválida no se inyecta`)
+}
+
+// Rejilla de calentamiento: Isla Mujeres z14, 9 URLs únicas.
+const isla = tileXY(21.235, -86.734, 14)
+check(isla.x === 4244 && isla.y === 7202, `tile z14 Isla Mujeres 4244/7202 (dio ${isla.x}/${isla.y})`)
+const warmUrls = warmupTileUrls(TEMPLATE, { lat: 21.235, lng: -86.734 })
+check(warmUrls.length === 9 && new Set(warmUrls).size === 9, 'rejilla z14 3×3 = 9 URLs únicas')
+check(warmUrls.every((u) => u.includes('/14/') && u.endsWith('.pbf')), 'rejilla solo z14 .pbf')
+check(warmUrls.some((u) => u.includes('/14/4244/7202.pbf')), 'rejilla incluye el tile central de la zona')
+check(warmupTileUrls('https://example.com/{z}/{x}/{y}.pbf', { lat: 21.235, lng: -86.734 }).length === 0, 'sin plantilla válida no se calienta nada')
+
+const mapLoad = readFileSync(join(root, 'src/lib/map/mapLoad.ts'), 'utf8')
+const appTsx = readFileSync(join(root, 'src/App.tsx'), 'utf8')
+const adminPanel = readFileSync(join(root, 'src/components/AdminPanel.tsx'), 'utf8')
+check(mapLoad.includes('requestIdleCallback'), 'precarga en idle, sin competir con el arranque')
+check(mapLoad.includes('MAP_DIAG_MAX = 40'), 'telemetría acotada a 40 eventos')
+check(!/mapbox/i.test(mapLoad), 'mapLoad sin Mapbox')
+check(appTsx.includes('scheduleMapWarmup(zoneCenter('), 'App programa la precarga con el centro de zona')
+check(adminPanel.includes('Diagnóstico del mapa'), 'Administración muestra el diagnóstico del mapa')
+check(!mapLoad.includes('getCurrentPosition'), 'precarga no pide ubicación nueva')
 
 if (failures > 0) {
   console.error(`\n${failures} comprobación(es) fallaron`)

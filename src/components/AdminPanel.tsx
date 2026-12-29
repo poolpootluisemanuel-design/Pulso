@@ -12,6 +12,7 @@ import { deletePost, deleteSession, mode, setUserBlocked, updateProfileAsAdmin }
 import { formatDate } from '../lib/utils'
 import { postDisplayText } from '../lib/routeShare'
 import { getLiveUpdateInfo, getLastLiveUpdateCheck, listLiveUpdateBundles, LIVE_UPDATES_CHANNEL, LIVE_UPDATES_ENDPOINT, type LiveUpdateBundle, type LiveUpdateCheck, type LiveUpdateInfo } from '../lib/liveUpdates'
+import { getMapDiag, type MapDiagEvent } from '../lib/map/mapLoad'
 import { Avatar, PulsoBtn, PulsoCard, Empty, Tag, inputCls, selectCls } from './ui'
 
 export default function AdminPanel({
@@ -48,6 +49,10 @@ export default function AdminPanel({
   // guardados en el teléfono, para ver por qué un paquete no llega.
   const [liveCheck, setLiveCheck] = useState<LiveUpdateCheck | null>(null)
   const [liveBundles, setLiveBundles] = useState<LiveUpdateBundle[]>([])
+  // Diagnóstico de carga del mapa (1.0.39, solo pruebas): marcas
+  // locales de intento/style.load/primer tile/errores con tiempos.
+  // Sin ubicación precisa ni secretos; solo lo ve el dueño aquí.
+  const [mapDiag, setMapDiag] = useState<MapDiagEvent[]>(() => getMapDiag())
   useEffect(() => {
     let alive = true
     void getLiveUpdateInfo().then((info) => { if (alive) setLiveInfo(info) }).catch(() => undefined)
@@ -159,6 +164,35 @@ export default function AdminPanel({
             ? `Paquetes en el teléfono: ${liveBundles.map((b) => `${b.version} · ${b.status}`).join(' | ')}`
             : 'Paquetes en el teléfono: solo el del APK.'}
         </p>
+      </PulsoCard>
+
+      <PulsoCard>
+        <h3 className="mb-2 text-lg font-bold">🗺️ Diagnóstico del mapa</h3>
+        <p className="mb-2 text-xs text-base-content/70">
+          Últimas marcas de carga de calles en este teléfono (pruebas): intento, estilo, primer tile, errores y tiempos. Sin ubicación ni secretos.
+        </p>
+        {mapDiag.length === 0 ? (
+          <p className="text-sm text-base-content/70">Aún sin marcas: abre Entrenar o Sesiones y vuelve aquí.</p>
+        ) : (
+          <ul className="space-y-1">
+            {[...mapDiag].slice(-12).reverse().map((e, i) => (
+              <li key={`${e.t}-${i}`} className="flex flex-wrap gap-x-2 text-xs text-base-content/80">
+                <span className="font-mono">{new Date(e.t).toLocaleTimeString('es-MX', { hour12: false })}</span>
+                <span className="font-bold text-base-content">{e.kind}</span>
+                {e.attempt !== undefined && <span>intento {e.attempt}</span>}
+                {e.ms !== undefined && <span>{(e.ms / 1000).toFixed(1)} s</span>}
+                {e.status !== undefined && <span>status {e.status}</span>}
+                {e.note && <span>{e.note}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+        <button
+          className="mt-2 min-h-11 rounded-full bg-base-200 px-4 py-1.5 text-xs font-bold text-base-content"
+          onClick={() => setMapDiag(getMapDiag())}
+        >
+          Actualizar diagnóstico
+        </button>
       </PulsoCard>
 
       <PulsoCard>

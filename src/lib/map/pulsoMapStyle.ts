@@ -38,6 +38,14 @@ export const PULSO_STYLE_VERSION = '1.0.37-2'
 export const OPENFREEMAP_TILEJSON_URL = 'https://tiles.openfreemap.org/planet'
 export const OPENFREEMAP_SPRITE_URL = 'https://tiles.openfreemap.org/sprites/ofm_f384/ofm'
 export const OPENFREEMAP_GLYPHS_URL = 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf'
+/** Plantilla fechada de tiles de OpenFreeMap (la que resuelve el
+ *  TileJSON). Solo se inyecta en el estilo si tiene esta forma exacta;
+ *  cualquier otra cosa vuelve al TileJSON (bug mapa frío 1.0.39). */
+export function isValidTileTemplate(template: unknown): template is string {
+  return typeof template === 'string' &&
+    /^https:\/\/tiles\.openfreemap\.org\/planet\/[^/]+\/\{z\}\/\{x\}\/\{y\}\.pbf$/.test(template)
+}
+
 export const OPENFREEMAP_ATTRIBUTION =
   '<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> ' +
   '<a href="https://www.openmaptiles.org/" target="_blank">&copy; OpenMapTiles</a> ' +
@@ -589,7 +597,11 @@ const DROP_IDS = new Set([
   'highway-shield-us-interstate', 'road_shield_us',
 ])
 
-export function buildPulsoSportStyle(base: StyleBase, dark: boolean): StyleBase {
+export function buildPulsoSportStyle(
+  base: StyleBase,
+  dark: boolean,
+  opts: { tileTemplate?: string | null } = {},
+): StyleBase {
   const pal = dark ? DARK : LIGHT
   const style = JSON.parse(JSON.stringify(base)) as StyleBase
   style.name = dark ? 'PULSO Deportivo oscuro ciruela' : 'PULSO Deportivo claro'
@@ -600,11 +612,23 @@ export function buildPulsoSportStyle(base: StyleBase, dark: boolean): StyleBase 
   style.sprite = OPENFREEMAP_SPRITE_URL
   style.glyphs = OPENFREEMAP_GLYPHS_URL
   if (style.sources.openmaptiles) {
-    style.sources.openmaptiles = {
-      type: 'vector',
-      url: OPENFREEMAP_TILEJSON_URL,
-      attribution: OPENFREEMAP_ATTRIBUTION,
-    }
+    // Con plantilla fechada guardada (precarga idle) el mapa pide
+    // tiles desde el primer instante, sin esperar el TileJSON en
+    // serie; maxzoom 14 es el de la fuente (sobrezoom hasta 19).
+    // Sin plantilla válida, TileJSON como siempre.
+    style.sources.openmaptiles = isValidTileTemplate(opts.tileTemplate)
+      ? {
+          type: 'vector',
+          tiles: [opts.tileTemplate],
+          minzoom: 0,
+          maxzoom: 14,
+          attribution: OPENFREEMAP_ATTRIBUTION,
+        }
+      : {
+          type: 'vector',
+          url: OPENFREEMAP_TILEJSON_URL,
+          attribution: OPENFREEMAP_ATTRIBUTION,
+        }
   }
   if (style.sources.ne2_shaded) {
     if (dark) {
