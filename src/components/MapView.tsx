@@ -7,8 +7,9 @@
 // - Carga no bloqueante: pastilla pequeña «Cargando calles…» abajo a
 //   la izquierda que se apaga con el primer tile real (sourcedata con
 //   tile); controles y atribución sólidos desde el inicio.
-// - Watchdog único de 12 s: si el vector no dibuja calles (o acumula
-//   errores de red antes de dibujar) y hay red, pasa a satélite Esri
+// - Watchdog de 12 s por intento: si el vector no dibuja calles,
+//   primero reintenta recargando el estilo (TileJSON/tiles pueden
+//   fallar una vez en LTE); solo al agotar reintentos pasa a satélite
 //   con aviso tocable «Sin calles por ahora · Reintentar calles». El
 //   respaldo automático nunca se persiste en pulso_map_basemap. Sin
 //   red no se cambia a satélite (también fallaría): fondo
@@ -43,6 +44,7 @@ import {
   styleFor,
   STYLE_LOAD_TIMEOUT_MS,
   TILE_NETWORK_ERROR_LIMIT,
+  VECTOR_RETRY_DELAYS_MS,
 } from '../lib/mapStyle'
 import type { Basemap } from '../lib/mapStyle'
 import { initialDarkTheme } from '../lib/theme'
@@ -222,7 +224,7 @@ export default function MapView({
   // volver a ser visible se aplica el estilo pendiente y se
   // recentra con el último movimiento pedido.
   const pendingCameraRef = useRef<(() => void) | null>(null)
-  const pendingStyleRef = useRef<{ next: Basemap; opts: { keepTiles?: boolean } } | null>(null)
+  const pendingStyleRef = useRef<{ next: Basemap; opts: { keepTiles?: boolean; forceReload?: boolean } } | null>(null)
   function isMapVisible(): boolean {
     const el = containerRef.current
     return mapVisibleRef.current && document.visibilityState === 'visible' &&
@@ -360,6 +362,8 @@ export default function MapView({
   const tilesConfirmedRef = useRef(false)
   const offlineFailedRef = useRef(false)
   const styleTimerRef = useRef<number | null>(null)
+  const vectorRetryCountRef = useRef(0)
+  const vectorRetryTimerRef = useRef<number | null>(null)
   const fallbackNoticeTimerRef = useRef<number | null>(null)
   const pitch3dRef = useRef(false)
   // Puntos actuales para re-dibujar la ruta cuando cambia el estilo
@@ -383,6 +387,16 @@ export default function MapView({
       window.clearTimeout(styleTimerRef.current)
       styleTimerRef.current = null
     }
+  }
+  function clearVectorRetryTimer() {
+    if (vectorRetryTimerRef.current !== null) {
+      window.clearTimeout(vectorRetryTimerRef.current)
+      vectorRetryTimerRef.current = null
+    }
+  }
+  function resetVectorRetries() {
+    clearVectorRetryTimer()
+    vectorRetryCountRef.current = 0
   }
   function showFallbackNotice(msg: string, persistent = false) {
     if (fallbackNoticeTimerRef.current !== null) {
@@ -473,7 +487,7 @@ export default function MapView({
   // Aplica un estilo conservando cámara, ruta, guía, dibujo y
   // marcadores: setStyle con diff (misma fuente vectorial = sin
   // re-descargar tiles) y reposición de capas propias al cargar.
-  function applyStyle(next: Basemap, opts: { keepTiles?: boolean } = {}) {
+  function applyStyle(next: Basemap, opts: { keepTiles?: boolean; forceReload?: boolean } = {}) {
     const map = mapRef.current
     // Vector→vector (Deportivo↔Oscuro ciruela, claro↔oscuro) comparte
     // fuente: los tiles ya confirmados siguen valiendo y no se rearma
@@ -495,7 +509,7 @@ export default function MapView({
       return
     }
     pendingStyleRef.current = null
-    try { map.setStyle(styleFor(next, darkThemeRef.current)) } catch { /* noop */ }
+    try { map.setStyle(styleFor(next, darkThemeRef.current), opts.forceReload ? { diff: false } : undefined) } catch { /* noop */ }
     const restore = () => {
       ensureOwnLayers(map)
       applyBuildingPitch(map)
@@ -525,7 +539,36 @@ export default function MapView({
     offlineFailedRef.current = true
     showFallbackNotice('Sin conexión · Reintentar calles', true)
   }
-  // Watchdog único de 12 s (spec §11.6). Sin red, oculto o en segundo
+  // Reintento automático del vector: un fallo transitorio de
+  // TileJSON/tiles (status 0 en LTE) o un watchdog vencido no debe
+  // mandar directo a satélite. Recargar con diff:false vuelve a
+  // pedir TileJSON/sprite/tiles conservando cámara y marcadores;
+  // ruta/guía se reponen en style.load. Devuelve false si ya se
+  // agotaron los reintentos (ahí sí toca satélite).
+  function scheduleVectorRetry(delayOverride?: number): boolean {
+    if (tilesConfirmedRef.current || fallbackStepRef.current >= 1) return false
+    if (!isVectorBasemap(basemapRef.current)) return false
+    if (vectorRetryTimerRef.current !== null) return true
+    if (vectorRetryCountRef.current >= VECTOR_RETRY_DELAYS_MS.length) return false
+    const delay = delayOverride ?? VECTOR_RETRY_DELAYS_MS[vectorRetryCountRef.current]
+    vectorRetryCountRef.current += 1
+    clearStyleTimer()
+    vectorRetryTimerRef.current = window.setTimeout(() => {
+      vectorRetryTimerRef.current = null
+      if (tilesConfirmedRef.current || fallbackStepRef.current >= 1) return
+      if (!isVectorBasemap(basemapRef.current)) return
+      if (!navigator.onLine) {
+        showOfflineNotice()
+        return
+      }
+      if (!isMapVisible()) return
+      tileNetworkErrorCountRef.current = 0
+      applyStyle(basemapRef.current, { forceReload: true })
+      armWatchdog()
+    }, delay)
+    return true
+  }
+  // Watchdog de 12 s por intento (spec §11.6). Sin red, oculto o en segundo
   // plano no se castiga al fondo: se rearma al volver a ser visible.
   function armWatchdog() {
     clearStyleTimer()
@@ -543,8 +586,14 @@ export default function MapView({
         return
       }
       if (!mapVisibleRef.current || document.visibilityState !== 'visible') return
-      if (isVectorBasemap(basemapRef.current)) fallbackToSatellite()
-      else {
+      if (isVectorBasemap(basemapRef.current)) {
+        if (!scheduleVectorRetry(0)) fallbackToSatellite()
+      } else if (fallbackStepRef.current >= 1 && !autoRetriedIncident) {
+        // Satélite automático tampoco dibujó: una vuelta al vector
+        // antes de quedarse en «Cargando satélite…» para siempre.
+        autoRetriedIncident = true
+        retryStreets(preferredVectorRef.current, { manual: false })
+      } else {
         // Satélite sin tiles: se apaga la pastilla y, si fue elección
         // manual, se avisa con el mismo botón de reintento. Si es el
         // respaldo automático, su aviso ya está puesto.
@@ -559,6 +608,7 @@ export default function MapView({
   // preferencia guardada no se toca (respaldo nunca persistido).
   function fallbackToSatellite() {
     if (fallbackStepRef.current >= 1) return
+    clearVectorRetryTimer()
     fallbackStepRef.current = 1
     offlineFailedRef.current = false
     showFallbackNotice('Sin calles por ahora · Reintentar calles', true)
@@ -574,11 +624,12 @@ export default function MapView({
     opts: { manual?: boolean } = {},
   ) {
     if (opts.manual !== false) autoRetriedIncident = false
+    resetVectorRetries()
     fallbackStepRef.current = 0
     offlineFailedRef.current = false
     preferredVectorRef.current = target
     clearFallbackNotice()
-    applyStyle(target)
+    applyStyle(target, { forceReload: true })
     if (!navigator.onLine) showOfflineNotice()
     else armWatchdog()
   }
@@ -634,6 +685,7 @@ export default function MapView({
       mapVisibleRef.current = visible
       if (!visible) {
         clearStyleTimer()
+        clearVectorRetryTimer()
         return
       }
       everVisibleRef.current = true
@@ -727,6 +779,7 @@ export default function MapView({
       tileNetworkErrorCountRef.current = 0
       tilesConfirmedRef.current = true
       clearStyleTimer()
+      resetVectorRetries()
       setStreetsVisibleBoth(true)
       if (isVectorBasemap(basemapRef.current)) {
         offlineFailedRef.current = false
@@ -738,13 +791,14 @@ export default function MapView({
         clearFallbackNotice()
       }
     })
-    // Errores antes de dibujar: red repetida o estilo/sprite/glifos
-    // pasan a satélite si hay red; sin red, aviso offline honesto y
-    // el vector se queda (ruta/marcadores visibles). Ya con calles,
-    // un error suelto no arranca el mapa de las manos.
+    // Errores antes de dibujar: sprite/glifos NO son fatales (las
+    // calles dibujan sin iconos/etiquetas); TileJSON/tiles sí, pero
+    // primero reintentan el vector y solo al agotarse va satélite.
+    // Sin red, aviso offline honesto y el vector se queda. Ya con
+    // calles, un error suelto no arranca el mapa de las manos.
     map.on('error', (e) => {
       if (tilesConfirmedRef.current) return
-      const ev = e as unknown as { tile?: unknown; error?: { status?: number; message?: string } }
+      const ev = e as unknown as { tile?: unknown; sourceId?: string; error?: { status?: number; message?: string } }
       if (basemapRef.current === 'satellite') {
         // Satélite manual sin tiles: pastilla fuera y aviso tocable,
         // sin esperar al watchdog. En respaldo automático el aviso
@@ -766,12 +820,19 @@ export default function MapView({
       }
       if (ev.tile) {
         tileNetworkErrorCountRef.current += 1
-        if (tileNetworkErrorCountRef.current >= TILE_NETWORK_ERROR_LIMIT) fallbackToSatellite()
+        if (tileNetworkErrorCountRef.current >= TILE_NETWORK_ERROR_LIMIT) {
+          if (!scheduleVectorRetry()) fallbackToSatellite()
+        }
         return
       }
       const msg = ev.error?.message || ''
-      if (ev.error?.status !== undefined || /style|sprite|glyph/i.test(msg)) {
-        fallbackToSatellite()
+      // Sprite/glifos/fuentes: iconos o etiquetas pueden faltar,
+      // pero las calles sí dibujan; nunca castigar a satélite por eso.
+      if (/sprites?\/|glyph|fonts?\//i.test(msg)) return
+      // TileJSON de la fuente vectorial (o cualquier error con
+      // status de esa fuente): reintentar recargando el estilo.
+      if (ev.sourceId === 'openmaptiles' || /tiles\.openfreemap\.org\/planet/i.test(msg)) {
+        if (!scheduleVectorRetry()) fallbackToSatellite()
       }
     })
     setStreetsVisibleBoth(false)
@@ -808,6 +869,7 @@ export default function MapView({
     return () => {
       ro.disconnect()
       clearStyleTimer()
+      clearVectorRetryTimer()
       // Los pendientes apuntaban a este mapa; al recrear, ruta y
       // marcadores se reponen por sus efectos (mapKey) y el estilo
       // sale de basemapRef, así que no se ejecutan sobre un mapa muerto.
@@ -843,6 +905,7 @@ export default function MapView({
     const onVisible = () => {
       if (document.visibilityState !== 'visible') {
         clearStyleTimer()
+        clearVectorRetryTimer()
         return
       }
       // App en primer plano pero mapa en otra pestaña: no resize, no
@@ -1019,6 +1082,7 @@ export default function MapView({
       }
       return
     }
+    resetVectorRetries()
     fallbackStepRef.current = 0
     offlineFailedRef.current = false
     autoRetriedIncident = false

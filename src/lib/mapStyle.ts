@@ -48,8 +48,15 @@ export const START_MARKER_COLOR = '#1F9D63' // verde inicio
 export const STYLE_LOAD_TIMEOUT_MS = 12000
 
 /** Errores de tile por red acumulados antes de dibujar calles para
- *  pasar a satélite sin esperar los 12 s. Un tile bueno resetea. */
+ *  reintentar el vector sin esperar los 12 s. Un tile bueno resetea. */
 export const TILE_NETWORK_ERROR_LIMIT = 6
+
+/** Reintentos automáticos del vector antes de caer a satélite.
+ *  En LTE el TileJSON/sprite puede fallar una vez (status 0) o tardar
+ *  más que el watchdog; recargar el estilo con diff:false vuelve a
+ *  pedir TileJSON/tiles y conserva cámara/ruta/marcadores. El sprite
+ *  o los glifos solos NO son fatales: las calles dibujan sin iconos. */
+export const VECTOR_RETRY_DELAYS_MS = [1500, 4000, 9000] as const
 
 function isValidBasemap(v: string | null): v is Basemap {
   return v === 'sport' || v === 'satellite' || v === 'dark'

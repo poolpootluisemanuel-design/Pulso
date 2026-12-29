@@ -245,6 +245,7 @@ check(routeColors(false).guide === '#8B5FC7' && routeColors(true).guide === '#C9
 // auto-reintento por incidente, tránsito sobre ruta, swatch, pastilla
 // satélite, atribución y paleta popup/marcador.
 const mapView = readFileSync(join(root, 'src/components/MapView.tsx'), 'utf8')
+const mapStyle = readFileSync(join(root, 'src/lib/mapStyle.ts'), 'utf8')
 const indexCss = readFileSync(join(root, 'src/index.css'), 'utf8')
 const cameraLines = mapView.split('\n').filter((l) => /\.(easeTo|fitBounds|zoomTo)\(/.test(l))
 check(cameraLines.length > 0 && cameraLines.every((l) => l.includes('moveCamera')), 'oculto: todo easeTo/fitBounds/zoomTo pasa por moveCamera')
@@ -267,8 +268,17 @@ for (const oldColor of ['#0A1B2E', '#E63946', '#14B8A6']) {
 }
 check(mapView.includes('MARKER_COLOR_ALIASES'), 'marcadores genéricos traducidos a paleta PULSO')
 
+// Regresión 1.0.37→1.0.38: sprite/glifos no son fatales y el vector
+// reintenta recargando el estilo antes de caer a satélite.
+check(mapStyle.includes('VECTOR_RETRY_DELAYS_MS'), 'faltan reintentos vectoriales')
+check(mapView.includes('scheduleVectorRetry'), 'MapView no reintenta el vector')
+check(mapView.includes('diff: false'), 'el reintento no fuerza recarga del estilo')
+check(mapView.includes('sprites?'), 'MapView no clasifica errores de sprite como no fatales')
+check(!mapView.includes('status !== undefined || /style|sprite|glyph'), 'vuelve el error fatal genérico de 1.0.37')
+
 if (failures > 0) {
   console.error(`\n${failures} comprobación(es) fallaron`)
   process.exit(1)
 }
 console.log('OK: estilo PULSO claro/oscuro válido (base Liberty vendorizada, cero Mapbox)')
+
