@@ -26,12 +26,26 @@ jobs:
       - name: Instalar dependencias
         run: npm ci
 
+      - name: Probar estilo mapa PULSO
+        run: npm run test:map-style
+
       - name: Compilar la web (dist)
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-          VITE_MAPBOX_TOKEN: ${{ secrets.VITE_MAPBOX_TOKEN }}
         run: npm run build
+
+      - name: Verificar mapa PULSO sin Mapbox (guarda inversa)
+        run: |
+          MB='map''box'
+          if grep -rqiE "api\.${MB}\.com|${MB}://|www\.${MB}\.com|VITE_${MB}_TOKEN|[?&]access_token=pk\." dist/assets/*.js; then
+            echo "::error::Quedan referencias a Mapbox en dist/assets"
+            exit 1
+          fi
+          grep -rq "tiles.openfreemap.org/planet" dist/assets/*.js
+          grep -rq "/sprites/" dist/assets/*.js
+          grep -rq "/fonts/" dist/assets/*.js
+          echo "OK: mapa PULSO sin Mapbox (OpenFreeMap)"
 
       - name: Sincronizar Capacitor con Android
         run: npx cap sync android
@@ -41,8 +55,8 @@ jobs:
 
       - name: Restaurar splash.png (no está en el repo)
         run: |
-          for d in android/app/src/main/res/drawable android/app/src/main/res/drawable-land-hdpi android/app/src/main/res/drawable-land-mdpi android/app/src/main/res/drawable-land-xhdpi android/app/src/main/res/drawable-land-xxhdpi android/app/src/main/res/drawable-land-xxxhdpi android/app/src/main/res/drawable-port-hdpi android/app/src/main/res/drawable-port-mdpi android/app/src/main/res/drawable-port-xhdpi android/app/src/main/res/drawable-port-xxhdpi android/app/src/main/res/drawable-port-xxxhdpi; do mkdir -p "$d"; cp public/icons/icon-512.png "$d/splash.png"; done
-          for d in android/app/src/main/res/mipmap-hdpi android/app/src/main/res/mipmap-mdpi android/app/src/main/res/mipmap-xhdpi android/app/src/main/res/mipmap-xxhdpi android/app/src/main/res/mipmap-xxxhdpi; do mkdir -p "$d"; cp public/icons/icon-512.png "$d/ic_launcher.png"; cp public/icons/icon-512.png "$d/ic_launcher_foreground.png"; cp public/icons/icon-512.png "$d/ic_launcher_round.png"; done
+          for d in android/app/src/main/res/drawable android/app/src/main/res/drawable-land-hdpi android/app/src/main/res/drawable-land-mdpi android/app/src/main/res/drawable-land-xhdpi android/app/src/main/res/drawable-land-xxhdpi android/app/src/main/res/drawable-land-xxxhdpi android/app/src/main/res/drawable-port-hdpi android/app/src/main/res/drawable-port-mdpi android/app/src/main/res/drawable-port-xhdpi android/app/src/main/res/drawable-port-xxhdpi android/app/src/main/res/drawable-port-xxxhdpi; do mkdir -p "$d"; cp resources/icon.png "$d/splash.png"; done
+          for d in android/app/src/main/res/mipmap-hdpi android/app/src/main/res/mipmap-mdpi android/app/src/main/res/mipmap-xhdpi android/app/src/main/res/mipmap-xxhdpi android/app/src/main/res/mipmap-xxxhdpi; do mkdir -p "$d"; cp resources/icon.png "$d/ic_launcher.png"; cp resources/icon.png "$d/ic_launcher_round.png"; cp resources/icon.png "$d/ic_launcher_foreground.png"; done
           ls android/app/src/main/res/drawable/splash.png
 
       - name: Instalar JDK 21
@@ -54,7 +68,7 @@ jobs:
       - name: Restaurar keystore debug fijo (firma estable)
         run: |
           if [ -z "${{ secrets.DEBUG_KEYSTORE_BASE64 }}" ]; then
-            echo "::error::Falta el secreto DEBUG_KEYSTORE_BASE64 en el repositorio. Sin él cada APK se firma con una llave distinta y no se instala encima del anterior."
+            echo "::error::Falta el secreto DEBUG_KEYSTORE_BASE64 en el repositorio. Sin él cada APK se firma con una clave distinta y Android no deja actualizar la app instalada (habría que desinstalar y se perderían los datos locales). Agrega el secreto y vuelve a correr."
             exit 1
           fi
           mkdir -p "$HOME/.android"
