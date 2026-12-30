@@ -63,7 +63,7 @@ import { initialDarkTheme } from '../lib/theme'
 
 export type { Basemap }
 
-interface MapPoint { lat: number; lng: number }
+interface MapPoint { lat: number; lng: number; penalized?: boolean }
 export interface MapMarker extends MapPoint {
   key: string
   emoji: string
@@ -83,15 +83,38 @@ export { CANCUN_CENTER }
 // según tema, 'dark' es Oscuro ciruela (mismo vector) y 'satellite'
 // es Esri World Imagery + referencia (Esri usa /tile/{z}/{y}/{x}).
 
-function routeGeo(points: MapPoint[]): FeatureCollection {
-  return {
-    type: 'FeatureCollection',
-    features: [{
-      type: 'Feature',
-      geometry: { type: 'LineString', coordinates: points.map((p) => [p.lng, p.lat]) },
-      properties: {},
-    }],
+function routeGeo(points: MapPoint[], segmented = false): FeatureCollection {
+  if (!segmented) {
+    return {
+      type: 'FeatureCollection',
+      features: [{
+        type: 'Feature',
+        geometry: { type: 'LineString', coordinates: points.map((p) => [p.lng, p.lat]) },
+        properties: {},
+      }],
+    }
   }
+  // Ruta grabada por segmentos (1.0.41): cada tramo lleva `penalized`
+  // según su punto destino; rosa válido, azul penalizado. Rutas
+  // viejas sin el campo salen todas rosa.
+  const features: FeatureCollection['features'] = []
+  for (let i = 1; i < points.length; i++) {
+    const penalized = !!points[i].penalized
+    const last = features[features.length - 1]
+    if (last && last.properties?.penalized === penalized && last.geometry.type === 'LineString') {
+      last.geometry.coordinates.push([points[i].lng, points[i].lat])
+    } else {
+      features.push({
+        type: 'Feature',
+        geometry: {
+          type: 'LineString',
+          coordinates: [[points[i - 1].lng, points[i - 1].lat], [points[i].lng, points[i].lat]],
+        },
+        properties: { penalized },
+      })
+    }
+  }
+  return { type: 'FeatureCollection', features }
 }
 
 // Tipo deportivo del marcador: explícito en `kind`, o deducido de la
@@ -499,16 +522,17 @@ export default function MapView({
     try {
       if (!map.isStyleLoaded()) return
     } catch { return }
-    const colors = routeColors(isDarkMap())
+    const colors = routeColors(isDarkMap(), basemapRef.current === 'satellite')
     const beforeId = map.getLayer('poi_transit') ? 'poi_transit' : undefined
     const lineLayout = { 'line-cap': 'round' as const, 'line-join': 'round' as const }
-    const defs: Array<{ id: string; source: string; paint: Record<string, unknown> }> = [
+    const defs: Array<{ id: string; source: string; paint: Record<string, unknown>; filter?: unknown }> = [
       { id: 'guide-casing', source: 'guide', paint: { 'line-color': colors.guideCasing, 'line-width': GUIDE_CASING_WIDTH, 'line-opacity': 0.9 } },
       { id: 'guide', source: 'guide', paint: { 'line-color': colors.guide, 'line-width': GUIDE_WIDTH, 'line-dasharray': [2, 1.6], 'line-opacity': 0.95 } },
       { id: 'draw-casing', source: 'draw', paint: { 'line-color': colors.casing, 'line-width': ROUTE_CASING_WIDTH, 'line-opacity': 0.95 } },
       { id: 'draw', source: 'draw', paint: { 'line-color': colors.line, 'line-width': ROUTE_WIDTH, 'line-dasharray': [1.8, 1.4], 'line-opacity': 1 } },
       { id: 'route-casing', source: 'route', paint: { 'line-color': colors.casing, 'line-width': ROUTE_CASING_WIDTH, 'line-opacity': 0.95 } },
-      { id: 'route', source: 'route', paint: { 'line-color': colors.line, 'line-width': ROUTE_WIDTH, 'line-opacity': 1 } },
+      { id: 'route', source: 'route', paint: { 'line-color': colors.line, 'line-width': ROUTE_WIDTH, 'line-opacity': 1 }, filter: ['!=', ['get', 'penalized'], true] },
+      { id: 'route-penalized', source: 'route', paint: { 'line-color': colors.penalized, 'line-width': ROUTE_WIDTH, 'line-opacity': 1 }, filter: ['==', ['get', 'penalized'], true] },
     ]
     try {
       for (const sourceId of ['guide', 'draw', 'route']) {
@@ -519,7 +543,7 @@ export default function MapView({
       for (const def of defs) {
         if (!map.getLayer(def.id)) {
           map.addLayer(
-            { id: def.id, type: 'line', source: def.source, layout: lineLayout, paint: def.paint } as never,
+            { id: def.id, type: 'line', source: def.source, layout: lineLayout, paint: def.paint, ...(def.filter ? { filter: def.filter } : {}) } as never,
             beforeId,
           )
         } else {
@@ -530,12 +554,12 @@ export default function MapView({
           }
         }
       }
-      const setData = (sourceId: string, pts: MapPoint[] | undefined) => {
+      const setData = (sourceId: string, pts: MapPoint[] | undefined, segmented = false) => {
         const src = map.getSource(sourceId) as maplibregl.GeoJSONSource | undefined
-        if (src) src.setData(routeGeo(pts && pts.length >= 2 ? pts : []))
+        if (src) src.setData(routeGeo(pts && pts.length >= 2 ? pts : [], segmented))
       }
       setData('draw', drawRef.current)
-      setData('route', pointsRef.current)
+      setData('route', pointsRef.current, true)
       setData('guide', guideRef.current)
     } catch { /* estilo en transición: style.load lo repone */ }
   }
@@ -1198,7 +1222,7 @@ export default function MapView({
     prevPointsLenRef.current = points ? points.length : 0
     if (map.getSource('route')) {
       const src = map.getSource('route') as maplibregl.GeoJSONSource
-      src.setData(routeGeo(points && points.length >= 2 ? points : []))
+      src.setData(routeGeo(points && points.length >= 2 ? points : [], true))
     }
     if (map.getSource('guide')) {
       const guide = map.getSource('guide') as maplibregl.GeoJSONSource
@@ -1211,7 +1235,7 @@ export default function MapView({
     // setData sí corre oculto (ruta al día sin descargar tiles); la
     // cámara no: moveCamera difiere el recentrado a cuando se vea.
     if (followingRef.current && points && points.length > 0) {
-      const last = points[points.length - 1]
+      const last = userPosition ?? points[points.length - 1]
       moveCamera(() => map.easeTo({ center: [last.lng, last.lat], duration: 400 }))
     } else if ((!points || points.length === 0) && guidePoints && guidePoints.length >= 2) {
       // Solo una vez por guía (sin puntos grabados aún): encuadrarla.
@@ -1229,7 +1253,7 @@ export default function MapView({
     // mapCreatedTick/mapKey: al crear/recrear el mapa se repone la ruta
     // y se recentra ya visible, sin esperar al siguiente fix.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [points, guidePoints, drawPoints, follow, mapCreatedTick, mapKey])
+  }, [points, guidePoints, drawPoints, follow, mapCreatedTick, mapKey, userPosition])
 
   // "Volver a la ruta": centrar el mapa en el punto de la guía más
   // cercano a ti (el botón está en GpsTracker, que sube focusKey).

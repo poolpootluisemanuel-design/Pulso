@@ -57,10 +57,14 @@ export const ROUTE_CASING_WIDTH = 11
 export const ROUTE_WIDTH = 6
 export const GUIDE_CASING_WIDTH = 6
 export const GUIDE_WIDTH = 3.5
-export function routeColors(dark: boolean): { casing: string; line: string; guideCasing: string; guide: string } {
-  return dark
-    ? { casing: '#FFF9F0', line: '#F06292', guideCasing: '#1E141D', guide: '#C9A0E8' }
-    : { casing: '#FFFFFF', line: '#E8437A', guideCasing: '#FFF9F0', guide: '#8B5FC7' }
+export function routeColors(dark: boolean, satellite = false): { casing: string; line: string; guideCasing: string; guide: string; penalized: string } {
+  // Penalizado (1.0.41): azul fuerte, distinto de la rosa de ruta, la
+  // lila de guía y el punto GPS; en oscuro/satélite va más claro.
+  const base = dark
+    ? { casing: '#FFF9F0', line: '#F06292', guideCasing: '#1E141D', guide: '#C9A0E8', penalized: '#4D8DFF' }
+    : { casing: '#FFFFFF', line: '#E8437A', guideCasing: '#FFF9F0', guide: '#8B5FC7', penalized: '#2563EB' }
+  // Sobre satélite (mar azul) el penalizado va claro como en oscuro.
+  return satellite ? { ...base, penalized: '#4D8DFF' } : base
 }
 
 type Palette = {

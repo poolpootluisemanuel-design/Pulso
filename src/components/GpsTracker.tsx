@@ -1,6 +1,8 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { haversineKm, paceMinKm } from '../lib/utils'
+import { paceMinKm } from '../lib/utils'
+import { GpsTrackMachine, maxSpeedMsFor, penalizedKmOf, trackDistanceKm } from '../lib/gpsTrack'
+import type { TrackPoint } from '../lib/gpsTrack'
 import { computeNavigation, formatDistM } from '../lib/navigation'
 import type { RecommendedRoute } from '../lib/routes'
 import { routeDistanceKm } from '../lib/routes'
@@ -20,12 +22,15 @@ import type { Profile } from '../lib/types'
 // no en la primera carga de la app: Entrenar abre sin esperarlo.
 const MapView = lazy(() => import('./MapView'))
 
-interface Point { lat: number; lng: number }
+// Punto de ruta: `penalized` marca el tramo azul (1.0.41).
+type Point = TrackPoint
 
 interface GpsResult {
   sport: string
   durationMin: number
   distanceKm: number
+  /** Km en tramo azul penalizado (no suman a distanceKm). */
+  penalizedKm: number
   route: Point[]
   /** Pasos contados durante la grabación. En la app nativa vienen del
    *  contador del sistema (TYPE_STEP_COUNTER, preciso) o de Health
@@ -37,7 +42,7 @@ export interface GpsProgress { active: boolean; status: 'idle' | 'recording' | '
 
 const GPS_SAVED_KEY = 'pulso_local_gps_in_progress'
 
-interface SavedGps { sport: string; seconds: number; distanceKm: number; points: Point[]; savedAt: number; steps?: number; startedAt?: number; pausedTotalMs?: number }
+interface SavedGps { sport: string; seconds: number; distanceKm: number; penalizedKm?: number; points: Point[]; savedAt: number; steps?: number; startedAt?: number; pausedTotalMs?: number }
 
 function loadSavedGps(): SavedGps | null {
   try {
@@ -154,18 +159,14 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
   }
   function confirmSuggestion(s: 'Ciclismo' | 'Correr') {
     setSport(s)
-    speedDiscardsRef.current = 0
-    setSpeedWarning(false)
     confirmedSportRef.current = s
     setConfirmedSport(s)
     setSportSuggestion(null)
     setSuggestKmh(null)
   }
-  // Aviso en vivo por velocidad: el filtro de velocidad descarta en
-  // silencio (por diseño), así que la racha de descartes seguidos
-  // solo sirve para avisar en pantalla, no para cambiar el filtro.
-  const [speedWarning, setSpeedWarning] = useState(false)
-  const speedDiscardsRef = useRef(0)
+  // Tramo azul penalizado en curso (1.0.41): aviso flotante sobre el
+  // mapa mientras la velocidad supere el tope del deporte.
+  const [penalizedActive, setPenalizedActive] = useState(false)
   // Una grabación guardada se restaura en pausa: no se reanuda sola sin
   // que el usuario toque Reanudar (el navegador no daría GPS sin gesto).
   const [status, setStatus] = useState<'idle' | 'recording' | 'paused' | 'done'>(saved ? 'paused' : 'idle')
@@ -213,6 +214,8 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
   const celebrateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [seconds, setSeconds] = useState(saved?.seconds || 0)
   const [distanceKm, setDistanceKm] = useState(saved?.distanceKm || 0)
+  // Km azules penalizados: aparte, nunca suman a la distancia oficial.
+  const [penalizedKm, setPenalizedKm] = useState(saved?.penalizedKm ?? (saved ? penalizedKmOf(saved.points) : 0))
   const [steps, setSteps] = useState(saved?.steps || 0)
   // Contador de pasos (sensor de movimiento): solo cuenta mientras
   // entrenas con la app abierta. En la web el navegador detiene la
@@ -247,6 +250,8 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
   const motionGrantedRef = useRef<boolean | null>(null)
   const [error, setError] = useState(saved ? 'Tienes una grabación sin terminar. Toca Reanudar para seguir donde ibas.' : '')
   const [points, setPoints] = useState<Point[]>(saved?.points || [])
+  const pointsRef = useRef<Point[]>(saved?.points || [])
+  useEffect(() => { pointsRef.current = points }, [points])
   // Rumbo GPS del trazo (spec §4): bearing entre los dos últimos
   // puntos aceptados, solo si el desplazamiento es ≥ 10 m (evita
   // jitter parado). null = sin rumbo (parado, sin fix): la brújula
@@ -338,29 +343,11 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
   const [hcSteps, setHcSteps] = useState<number | null>(null)
   const [hcState, setHcState] = useState<'idle' | 'loading' | 'ok' | 'unavailable' | 'denied'>('idle')
   const [hcMsg, setHcMsg] = useState('')
-  const lastPoint = useRef<Point | null>(null)
-  // Cuándo se fijó el ancla (último punto ACEPTADO): la velocidad
-  // implícita se mide desde el ancla, no desde la última lectura.
-  // ANTES se medía desde la última lectura (lastFixAt se actualizaba
-  // con CADA fix, también los descartados): caminando, cada fix queda
-  // a ~5 m del ancla pero llega ~1 s después del anterior, así que la
-  // "velocidad" salía 5 m/s o más y superaba el tope de Caminata
-  // (2.5 m/s), y TODOS los fixes se descartaban para siempre: los
-  // pasos subían (contador aparte) pero la distancia y el ritmo
-  // quedaban en 0. Midiendo desde el ancla, 10 m en 7 s son 1.4 m/s
-  // (caminar normal) y se acepta; un salto de deriva de 10 m en 1 s
-  // desde el ancla sigue rechazándose (10 m/s). Por eso el ancla solo
-  // se mueve al aceptar un fix, nunca al descartarlo.
-  const anchorAtRef = useRef<number>(0)
-  // Contador de descartes seguidos por el filtro de 200 m (Fase 3,
-  // B1): tras un hueco real de señal, el ancla queda lejos y TODOS
-  // los puntos se descartan para siempre. Con este contador se
-  // re-ancla solo tras un hueco real (ver handleFix).
-  const jumpDiscardsRef = useRef<number>(0)
-  // Ventana de 30 s para detectar parado: distancia real aceptada en ella.
-  const stillWindowStart = useRef<number>(0)
-  const stillWindowDistKm = useRef<number>(0)
-  const autoPausedRef = useRef(false)
+  // Máquina del trazo (1.0.41): ancla, candidato anti-spike, tramo
+  // azul penalizado, ruido y pausa automática viven en lib/gpsTrack,
+  // testeable sin React. Aquí solo se aplican sus resultados.
+  const trackMachineRef = useRef<GpsTrackMachine | null>(null)
+  if (trackMachineRef.current === null) trackMachineRef.current = new GpsTrackMachine()
   // Cronómetro por reloj (fix pantalla apagada): el intervalo de 1 s
   // solo refresca la pantalla; el tiempo real se calcula desde
   // startedAt menos el tiempo acumulado en pausa. Con la pantalla
@@ -509,12 +496,12 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
   useEffect(() => {
     try {
       if (status === 'recording' || status === 'paused') {
-        localStorage.setItem(GPS_SAVED_KEY, JSON.stringify({ sport, seconds, distanceKm, points, steps, savedAt: Date.now(), startedAt: startedAtRef.current ?? undefined, pausedTotalMs: pausedTotalRef.current }))
+        localStorage.setItem(GPS_SAVED_KEY, JSON.stringify({ sport, seconds, distanceKm, penalizedKm, points, steps, savedAt: Date.now(), startedAt: startedAtRef.current ?? undefined, pausedTotalMs: pausedTotalRef.current }))
       } else {
         localStorage.removeItem(GPS_SAVED_KEY)
       }
     } catch { /* localStorage lleno o bloqueado: la grabación sigue en memoria */ }
-  }, [status, seconds, distanceKm, points, sport, steps])
+  }, [status, seconds, distanceKm, penalizedKm, points, sport, steps])
 
   // Avisar arriba (App) para la barrita "Grabando…".
   useEffect(() => {
@@ -584,122 +571,33 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
   }
 
   function setAutoPausedBoth(v: boolean) {
-    autoPausedRef.current = v
     setAutoPaused(v)
   }
 
-  // Una posición aceptada (ya pasó el filtro anti-deriva): es la misma
-  // lógica para web y para nativo; solo cambia de dónde viene la posición.
+  // Una posición del GPS (web o nativo): la máquina del trazo decide
+  // si entra rosa (suma), azul penalizada (no suma, no congela),
+  // candidata anti-spike o ruido. Aquí se aplican los resultados.
   function handleFix(next: Point, accuracy: number) {
-    const now = Date.now()
-    // Velocidad implícita de este fix (A2: se guarda para la mediana
-    // de velocidad sostenida; solo se registra si el punto se acepta).
-    let fixSpeedMs = 0
-    const prev = lastPoint.current
-    if (!prev) { lastPoint.current = next; anchorAtRef.current = now; jumpDiscardsRef.current = 0; return }
-    const d = haversineKm(prev, next)
-    // Tiempo desde que se fijó el ANCLA (último punto aceptado), no
-    // desde la última lectura: ver el comentario de anchorAtRef.
-    const dtSec = Math.max(0.5, (now - anchorAtRef.current) / 1000)
-    if (d > 0.2) {
-      // Salto mayor a 200 m: error del GPS, se ignora... SALVO hueco
-      // real de señal (Fase 3, B1). Sin esto, tras perder la señal
-      // con desplazamiento, el ancla queda lejos y TODOS los puntos
-      // se descartan para siempre (la grabación se congela; solo
-      // Pausar/Reanudar manual la recuperaba). Re-anclar SOLO si
-      // se cumplen TODAS: pasaron ≥60 s desde el último punto
-      // aceptado y es el 2.º o 3.er descarte seguido con buena
-      // precisión. La distancia del hueco NO se suma (se
-      // inventaría); la ruta dibuja un tramo recto honesto hasta
-      // la posición actual y el tiempo/distancia acumulados se
-      // conservan.
-      // Un descarte por salto no es un descarte por velocidad: corta
-      // la racha del aviso en vivo.
-      speedDiscardsRef.current = 0
-      jumpDiscardsRef.current += 1
-      const gapSec = (now - anchorAtRef.current) / 1000
-      const n = jumpDiscardsRef.current
-      if (gapSec >= 60 && (n === 2 || n === 3) && accuracy <= 25) {
-        lastPoint.current = next
-        anchorAtRef.current = now
-        stillWindowStart.current = now
-        stillWindowDistKm.current = 0
-        setAutoPausedBoth(false)
-        jumpDiscardsRef.current = 0
-        setCurrentPos(next)
-        setPoints((pts) => [...pts, next])
-        setError('Se recuperó la señal: la grabación sigue desde tu posición actual; el tramo sin señal no se contó.')
-      }
-      return
-    }
-    // Velocidad implícita: un salto de 10 m en 1 s son 36 km/h, imposible
-    // caminando. La deriva salta así; el movimiento real no.
-    // El tope se lee del ref, no del estado: el watcher se registró al
-    // iniciar y su handleFix es de ese render; con el ref, cambiar de
-    // deporte en plena grabación cambia el tope en el siguiente fix.
-    const speedMs = (d * 1000) / dtSec
-    fixSpeedMs = speedMs
-    // A2: mientras se detecta (auto sin deporte confirmado), el tope
-    // es el más permisivo (Ciclismo, 15 m/s) para no descartar
-    // distancia; al confirmarse un deporte, su tope manda desde ahí.
     const effectiveSport = autoModeRef.current && !confirmedSportRef.current ? 'Ciclismo' : sportRef.current
-    const maxSpeedMs = effectiveSport === 'Ciclismo' ? 15 : effectiveSport === 'Correr' ? 6 : 2.5
-    if (speedMs > maxSpeedMs) {
-      // Descarte por velocidad, silencioso por diseño... pero se
-      // cuenta la racha para avisar en vivo: sin aviso, ir más rápido
-      // que el deporte elegido se ve igual que "no marca nada".
-      speedDiscardsRef.current += 1
-      if (speedDiscardsRef.current >= 3) setSpeedWarning(true)
-      return
+    const r = trackMachineRef.current!.fix(next, Date.now(), accuracy, maxSpeedMsFor(effectiveSport))
+    setCurrentPos(r.displayPos)
+    setPenalizedActive(r.penalizedActive)
+    setAutoPausedBoth(r.autoPaused)
+    if (r.append.length > 0) {
+      const prev = pointsRef.current[pointsRef.current.length - 1]
+      const last = r.append[r.append.length - 1]
+      if (prev && trackDistanceKm(prev, last) >= 0.01) setHeading(bearingBetween(prev, last))
+      pointsRef.current = [...pointsRef.current, ...r.append]
+      setPoints(pointsRef.current)
     }
-    // Ventana de 30 s: si en 30 s no se acumuló movimiento real
-    // (menos de 10 m), estás parado: entra la pausa automática y los
-    // saltos de deriva ya no se suman. El cronómetro sigue corriendo.
-    if (now - stillWindowStart.current >= 30000) {
-      const wasStill = stillWindowDistKm.current < 0.010
-      stillWindowStart.current = now
-      stillWindowDistKm.current = 0
-      if (wasStill) setAutoPausedBoth(true)
+    if (r.validKm > 0) setDistanceKm((km) => km + r.validKm)
+    if (r.penalizedKm > 0) setPenalizedKm((km) => km + r.penalizedKm)
+    // A2: solo fixes válidos alimentan la detección automática; un
+    // tramo azul (carrito, moto) no debe cambiar el deporte solo.
+    if (r.speedMs !== null) {
+      recordSpeedSample(r.speedMs)
+      runAutoDetection()
     }
-    if (autoPausedRef.current) {
-      // Parado: solo un desplazamiento grande (>= 15 m desde el ancla)
-      // y con buena precisión reanuda el conteo. Los saltos chicos de
-      // deriva no mueven el ancla, así que no se acumulan.
-      if (d < 0.015 || accuracy > 15) return
-      setAutoPausedBoth(false)
-      stillWindowStart.current = now
-      stillWindowDistKm.current = 0
-    } else {
-      // Umbral de ruido: menos de 8 m desde el ancla se ignora y el
-      // ancla NO se mueve, así el movimiento real lento (caminar 1-2 m
-      // por lectura) se acumula hasta pasar 8 m y sí se suma, mientras
-      // que los saltos de deriva quedan atrapados alrededor del ancla.
-      // Con señal floja (accuracy > 15 m) el umbral sube a 10 m.
-      const minMoveKm = accuracy > 15 ? 0.010 : 0.008
-      if (d < minMoveKm) return
-    }
-    // El ancla se mueve SOLO al aceptar el punto: aquí también se
-    // actualiza el tiempo del ancla (la velocidad se mide desde aquí).
-    // Un punto aceptado corta la racha de descartes por salto (B1) y
-    // también la racha de descartes por velocidad (el aviso se quita:
-    // ya vuelve a marcar).
-    lastPoint.current = next
-    anchorAtRef.current = now
-    // Rumbo del trazo: solo con desplazamiento real (≥ 10 m desde el
-    // último punto aceptado); parado no se actualiza, así el mapa no
-    // gira solo por jitter del GPS.
-    if (d >= 0.010) setHeading(bearingBetween(prev, next))
-    jumpDiscardsRef.current = 0
-    speedDiscardsRef.current = 0
-    setSpeedWarning(false)
-    stillWindowDistKm.current += d
-    setCurrentPos(next)
-    setDistanceKm((km) => km + d)
-    setPoints((pts) => [...pts, next])
-    // A2: muestra de velocidad sostenida + detección (solo con fixes
-    // aceptados, nunca con descartes ni saltos de deriva).
-    recordSpeedSample(fixSpeedMs)
-    runAutoDetection()
   }
 
   // A2: guarda la velocidad de cada fix aceptado (ventana ~20 s) y
@@ -750,20 +648,13 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
   // ref (handleFix corre en el watcher, con el render de inicio).
   function applyDetectedSport(s: string) {
     setSport(s)
-    speedDiscardsRef.current = 0
-    setSpeedWarning(false)
     confirmedSportRef.current = s
     setConfirmedSport(s)
   }
 
-  function startWatch(from: Point) {
-    lastPoint.current = from
-    anchorAtRef.current = Date.now()
-    jumpDiscardsRef.current = 0
-    speedDiscardsRef.current = 0
-    setSpeedWarning(false)
-    stillWindowStart.current = Date.now()
-    stillWindowDistKm.current = 0
+  function startWatch(from: Point, penalized = false) {
+    trackMachineRef.current!.reset(from, Date.now(), penalized)
+    setPenalizedActive(penalized)
     setAutoPausedBoth(false)
     // APP NATIVA: watcher en segundo plano (BackgroundGeolocation). En
     // Android corre un servicio en primer plano con notificación y las
@@ -857,10 +748,24 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
         if (startedAtRef.current == null) startedAtRef.current = Date.now() - seconds * 1000 - pausedTotalRef.current
         // Si hay ruta guardada, se sigue desde ahí sin borrar nada;
         // si no, este es el primer punto.
-        if (points.length === 0) setPoints([p])
+        let resumePenalized = points.length > 0 && !!points[points.length - 1].penalized
+        if (points.length === 0) {
+          pointsRef.current = [p]
+          setPoints([p])
+        } else {
+          const gapKm = trackDistanceKm(points[points.length - 1], p)
+          if (gapKm > 0.2) {
+            // Traslado en pausa: el salto entra azul y se cuenta como
+            // penalizado en vivo y en la tarjeta, igual en ambos.
+            pointsRef.current = [...pointsRef.current, { ...p, penalized: true }]
+            setPoints(pointsRef.current)
+            setPenalizedKm((km) => km + gapKm)
+            resumePenalized = true
+          }
+        }
         setCurrentPos(p)
         setStatus('recording')
-        startWatch(p)
+        startWatch(p, resumePenalized)
         void initStepSession()
       },
       (msg) => setError(msg),
@@ -888,8 +793,11 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
     pausedAtRef.current = null
     setSeconds(0)
     setDistanceKm(0)
+    setPenalizedKm(0)
+    setPenalizedActive(false)
     setSteps(0)
     stepsRef.current = 0
+    pointsRef.current = [p]
     setPoints([p])
     setCurrentPos(p)
     setStatus('recording')
@@ -992,7 +900,7 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
     if (saving || savedDoneRef.current) return
     setSaving(true)
     try {
-      await onSave({ sport, durationMin: Math.max(1, Math.round(minutes)), distanceKm: Math.round(distanceKm * 100) / 100, route: points, steps: steps > 0 ? steps : undefined })
+      await onSave({ sport, durationMin: Math.max(1, Math.round(minutes)), distanceKm: Math.round(distanceKm * 100) / 100, penalizedKm: Math.round(penalizedKm * 100) / 100, route: points, steps: steps > 0 ? steps : undefined })
       savedDoneRef.current = true
       setSavedDone(true)
       if (animationsEnabled()) {
@@ -1008,6 +916,13 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
 
   function finish() {
     resetSavedDone()
+    const flushed = trackMachineRef.current!.flushCandidate()
+    if (flushed.append.length > 0) {
+      pointsRef.current = [...pointsRef.current, ...flushed.append]
+      setPoints(pointsRef.current)
+      setPenalizedKm((km) => km + flushed.penalizedKm)
+      setPenalizedActive(true)
+    }
     stopWatch()
     stopStepSession()
     setStatus('done')
@@ -1022,6 +937,9 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
     setStatus('idle')
     setSeconds(0)
     setDistanceKm(0)
+    setPenalizedKm(0)
+    setPenalizedActive(false)
+    pointsRef.current = []
     setPoints([])
     setSteps(0)
     stepsRef.current = 0
@@ -1040,8 +958,6 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
   function changeSport(s: string) {
     if (s === sport) return
     setSport(s)
-    speedDiscardsRef.current = 0
-    setSpeedWarning(false)
   }
 
   const minutes = seconds / 60
@@ -1064,7 +980,7 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
   // punteado como guía para seguirlo.
   const routeMarkers = points.length > 0 ? [
     { key: 'inicio', lat: points[0].lat, lng: points[0].lng, emoji: '🟢', color: '#14B8A6', popupHtml: '<b>Inicio</b>' },
-    ...(points.length > 1 ? [{ key: 'ahora', lat: points[points.length - 1].lat, lng: points[points.length - 1].lng, emoji: '📍', color: '#E63946', popupHtml: '<b>Estás aquí</b>' }] : []),
+    ...(points.length > 1 ? [{ key: 'ahora', lat: (currentPos ?? points[points.length - 1]).lat, lng: (currentPos ?? points[points.length - 1]).lng, emoji: '📍', color: '#E63946', popupHtml: '<b>Estás aquí</b>' }] : []),
     // B2: sin puntos aún, el marcador azul «yo» sale desde currentPos
     // (la posición ya conocida al abrir), no solo cuando hay ruta.
   ] : currentPos ? [
@@ -1199,7 +1115,7 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
     const W = 300
     const H = 170
     if (points.length < 2) {
-      return { d: 'M10 90 L70 90 L92 38 L118 132 L140 90 L290 90', start: { x: 10, y: 90 }, end: { x: 290, y: 90 } }
+      return { segments: [{ d: 'M10 90 L70 90 L92 38 L118 132 L140 90 L290 90', penalized: false }], start: { x: 10, y: 90 }, end: { x: 290, y: 90 } }
     }
     const paso = Math.max(1, Math.ceil(points.length / 120))
     const muestra = points.filter((_, i) => i % paso === 0 || i === points.length - 1)
@@ -1220,12 +1136,17 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
     const pts = muestra.map((p) => ({
       x: ox + (p.lng * kx - minX) * escala,
       y: oy + (maxY - p.lat) * escala,
+      penalized: !!p.penalized,
     }))
-    return {
-      d: pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' '),
-      start: pts[0],
-      end: pts[pts.length - 1],
+    // Segmentos por color: rosa válido, azul penalizado (1.0.41).
+    const segments: { d: string; penalized: boolean }[] = []
+    for (let i = 1; i < pts.length; i++) {
+      const d = `M${pts[i - 1].x.toFixed(1)} ${pts[i - 1].y.toFixed(1)} L${pts[i].x.toFixed(1)} ${pts[i].y.toFixed(1)}`
+      const last = segments[segments.length - 1]
+      if (last && last.penalized === pts[i].penalized) last.d += ` L${pts[i].x.toFixed(1)} ${pts[i].y.toFixed(1)}`
+      else segments.push({ d, penalized: pts[i].penalized })
     }
+    return { segments, start: pts[0], end: pts[pts.length - 1] }
   })()
   const confetti = Array.from({ length: 24 }, (_, i) => ({
     left: `${(i * 37) % 100}%`,
@@ -1250,6 +1171,13 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
             va a 96 px). El markup de la tarjeta vive en `statsCard`. */}
         {(statsCardFloating) && (
           <div className="absolute bottom-12 left-2 right-2 z-20">{statsCard}</div>
+        )}
+        {/* Tramo azul penalizado (1.0.41): aviso SOBRE el mapa, no
+            escondido en la hoja, mientras dure el tramo. */}
+        {status === 'recording' && penalizedActive && (
+          <div className="absolute left-2 z-20 max-w-[calc(100%-9rem)] rounded-full bg-[#2563EB] px-4 py-2 text-[13px] font-black leading-tight text-white shadow-lg" style={{ top: 'calc(env(safe-area-inset-top, 0px) + 44px)' }} role="status">
+            Tramo penalizado en azul · no suma distancia
+          </div>
         )}
       </div>
       <MapBottomSheet
@@ -1348,7 +1276,7 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
             {autoMode && (
               <p className="pulso-text-soft text-xs">Por tu velocidad sostenida, empezando por {sport}.</p>
             )}
-            <p className="pulso-text-soft text-xs">Topes: Caminata 9 · Correr 21 · Ciclismo 54 km/h. Más rápido, la distancia no se suma.</p>
+            <p className="pulso-text-soft text-xs">Topes: Caminata 9 · Correr 21 · Ciclismo 54 km/h. Más rápido, el tramo va en azul penalizado y no suma.</p>
             {sport !== 'Ciclismo' && (
               <label className="flex items-center gap-2 text-sm font-semibold text-base-content">
                 <input type="checkbox" className="checkbox checkbox-primary checkbox-sm" checked={stepsOn} onChange={(e) => setStepsOn(e.target.checked)} />
@@ -1473,7 +1401,7 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
             Detección automática de deporte
           </label>
           {autoMode && !confirmedSport && (
-            <p className="text-center text-xs font-semibold pulso-text-soft">Detectando tu deporte por tu velocidad… mientras tanto no se descarta distancia.</p>
+            <p className="text-center text-xs font-semibold pulso-text-soft">Detectando tu deporte por tu velocidad… mientras tanto se usa el tope de Ciclismo.</p>
           )}
           {autoMode && confirmedSport && (
             <p className="text-center text-xs font-semibold pulso-text-soft">Detectado: {confirmedSport} ✓ (puedes cambiarlo arriba; eso pasa a manual).</p>
@@ -1494,13 +1422,9 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
           {autoPaused && status === 'recording' && (
             <p className="alert alert-warning py-2 text-center text-sm">⏸ Parece que estás parado — GPS en pausa automática. La distancia no se suma hasta que te muevas de verdad. El tiempo sigue corriendo.</p>
           )}
-          {speedWarning && status === 'recording' && (
-            <p className="alert alert-warning py-2 text-center text-sm font-semibold">
-              {sport === 'Ciclismo'
-                ? 'Vas a más de 54 km/h — baja la velocidad para que la distancia se sume.'
-                : sport === 'Correr'
-                  ? 'Vas demasiado rápido para Correr — cambia a Ciclismo.'
-                  : 'Vas demasiado rápido para Caminata — cambia a Correr o Ciclismo.'}
+          {penalizedActive && status === 'recording' && (
+            <p className="alert py-2 text-center text-sm font-semibold text-white" style={{ background: '#2563EB' }}>
+              Tramo penalizado en azul · no suma distancia{penalizedKm > 0 ? ` · ${penalizedKm.toFixed(2)} km penalizados` : ''}. Al bajar a velocidad de {sport} vuelve a rosa solo.
             </p>
           )}
           {error && <p className="alert alert-warning py-2 text-sm">{error}</p>}
@@ -1533,6 +1457,13 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
             <div className="stat place-items-center px-2 py-2 text-center"><div className="stat-title pulso-text-soft text-[11px] font-bold uppercase">Distancia</div><div className="stat-value font-sora text-3xl font-extrabold tabular-nums">{distanceKm.toFixed(2)}</div><div className="stat-desc pulso-text-soft">km</div></div>
             <div className="stat place-items-center px-2 py-2 text-center"><div className="stat-title pulso-text-soft text-[11px] font-bold uppercase">{sport === 'Ciclismo' ? 'Velocidad' : 'Ritmo'}</div><div className="stat-value font-sora text-3xl font-extrabold tabular-nums">{sport === 'Ciclismo' ? speedValue : paceMinKm(distanceKm, minutes)}</div><div className="stat-desc pulso-text-soft">{sport === 'Ciclismo' ? 'km/h' : 'min/km'}</div></div>
           </div>
+          {penalizedKm > 0.005 && (
+            <p className="text-center">
+              <span className="inline-block rounded-full bg-[#2563EB] px-3 py-1 text-sm font-bold text-white">
+                {distanceKm.toFixed(2)} km válidos · {penalizedKm.toFixed(2)} km penalizados en azul (no suman)
+              </span>
+            </p>
+          )}
           {steps > 0 && <p className="pulso-text-soft text-center text-sm font-semibold">{steps.toLocaleString('es-MX')} pasos</p>}
           </>)}
           <button type="button" className="btn btn-primary min-h-[56px] w-full text-lg font-black" disabled={saving || savedDone} onClick={() => void saveWorkout()}>
@@ -1584,7 +1515,7 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
                 <span className="pulso-text-soft text-2xl" aria-hidden="true">›</span>
               </button>
             ))}
-            <p className="pulso-text-soft text-center text-xs">Si vas más rápido que tu deporte, la distancia no se suma. Entre 15 y 20 km/h, Automático te pregunta.</p>
+            <p className="pulso-text-soft text-center text-xs">Si vas más rápido que tu deporte, el tramo va en azul y no suma. Entre 15 y 20 km/h, Automático te pregunta.</p>
             <button type="button" className="pulso-text-soft min-h-[44px] w-full text-center text-sm font-semibold underline" onClick={() => { if (onShowManual) { onShowManual(); return } setChosen(true); onCancel() }} title="Ir a Perfil › Entrenamiento">Registrar manual</button>
           </div>
         </div>
@@ -1622,13 +1553,16 @@ export default function GpsTracker({ profile, onSave, onCancel, onShowManual, on
             ))}
           </div>
           <svg className="pulso-celebrate-route w-[280px] max-w-[88%]" viewBox="0 0 300 170" aria-hidden="true">
-            <path d={celebrateRoute.d} pathLength={100} fill="none" stroke="#F06292" strokeWidth="8" strokeLinecap="round" strokeLinejoin="round" />
+            {celebrateRoute.segments.map((seg, i) => (
+              <path key={i} d={seg.d} pathLength={100} fill="none" stroke={seg.penalized ? '#4D8DFF' : '#F06292'} strokeWidth="8" strokeLinecap="round" strokeLinejoin="round" />
+            ))}
             <circle cx={celebrateRoute.start.x} cy={celebrateRoute.start.y} r="9" fill="#5FD0A5" />
             <circle cx={celebrateRoute.end.x} cy={celebrateRoute.end.y} r="9" fill="#FFD166" />
           </svg>
           <h3 className="mt-4 font-sora text-4xl font-black">¡Buen trabajo!</h3>
           <p className="mt-2 text-[15px] leading-relaxed text-[#F6DCE8]">
             {distanceKm.toFixed(2)} km en {mm}:{ss} · {sport === 'Ciclismo' ? `velocidad ${speedValue} km/h` : `ritmo ${paceMinKm(distanceKm, minutes)}`}
+            {penalizedKm > 0.005 && <><br />{penalizedKm.toFixed(2)} km penalizados en azul, sin sumar.</>}
             <br />Tu ruta ya quedó guardada.
           </p>
           <button type="button" autoFocus className="mt-6 rounded-[18px] bg-white px-8 py-4 text-[17px] font-black text-[#A11C57]" onClick={closeCelebration}>Ver detalle</button>

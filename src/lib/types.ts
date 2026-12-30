@@ -75,7 +75,8 @@ export interface Workout {
    *  plano ni con el móvil apagado). */
   steps?: number
   notes?: string
-  route?: { lat: number; lng: number }[]
+  /** Ruta GPS; `penalized` marca tramos azules (1.0.41), ausente = rosa. */
+  route?: { lat: number; lng: number; penalized?: boolean }[]
 }
 
 export interface Challenge {

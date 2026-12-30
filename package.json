@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test:map-style": "node scripts/test-pulso-map-style.mjs"
+    "test:map-style": "node scripts/test-pulso-map-style.mjs",
+    "test:gps-track": "node scripts/test-gps-track.mjs"
   },
   "dependencies": {
     "@capacitor-community/background-geolocation": "^1.3.1",

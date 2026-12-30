@@ -120,7 +120,7 @@ export default function Train({ profile, workouts, onRefresh, onActivity, guideR
         onSave={async (r) => {
           setErr('')
           try {
-            const saved = await logWorkout({ profile_id: profile.id, sport: r.sport, date: todayISO(), duration_min: r.durationMin, distance_km: r.distanceKm, steps: r.steps, notes: `Ruta GPS · ${r.route.length} puntos`, route: r.route })
+            const saved = await logWorkout({ profile_id: profile.id, sport: r.sport, date: todayISO(), duration_min: r.durationMin, distance_km: r.distanceKm, steps: r.steps, notes: `Ruta GPS · ${r.route.length} puntos${r.penalizedKm > 0 ? ` · ${r.penalizedKm.toFixed(2)} km penalizados en azul` : ''}`, route: r.route })
             setToPublish(saved)
             onGuideDone?.()
             onRefresh()
