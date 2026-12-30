@@ -347,9 +347,30 @@ check(appTsx.includes('scheduleMapWarmup(zoneCenter('), 'App programa la precarg
 check(adminPanel.includes('Diagnóstico del mapa'), 'Administración muestra el diagnóstico del mapa')
 check(!mapLoad.includes('getCurrentPosition'), 'precarga no pide ubicación nueva')
 
+
+
+// Regresión 1.0.40: restaurar el camino que funcionaba. La creación
+// no depende de visibilidad; Liberty URL directo + paint tras
+// style.load; diagnóstico prueba que el mapa existe.
+check(!mapView.includes('everVisible'), '1.0.40: creación sin compuerta everVisible')
+check(mapView.includes('}, [mapKey])'), '1.0.40: efecto de creación al montar/mapKey')
+check(mapView.includes('createMap(true)'), '1.0.40: fallback forzado si contenedor 0')
+check(mapView.includes('fallback-1s'), '1.0.40: fallback registrado en diagnóstico')
+check(mapStyle.includes("LIBERTY_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty'"), '1.0.40: Liberty URL directo')
+check(mapStyle.includes('GENERATED_PULSO_STYLE_ENABLED = false'), '1.0.40: estilo generado tras bandera apagada')
+check(mapStyle.includes('if (!GENERATED_PULSO_STYLE_ENABLED) return LIBERTY_STYLE_URL'), '1.0.40: vector usa Liberty URL, plantilla no bloquea')
+check(mapStyle.includes('export function applyPulsoPaint'), '1.0.40: applyPulsoPaint recuperado')
+check(mapView.includes("map.on('style.load'") && mapView.includes('applyPulsoPaint(map, isDarkMap())'), '1.0.40: paint tras style.load')
+for (const kind of ['mapa-creado', 'constructor-error', 'visibilidad', 'setstyle-aplicado', 'setstyle-pendiente', 'webglcontextlost', 'webglcontextrestored', 'styledata', 'style-load', 'primer-tile']) {
+  check(mapView.includes(`'${kind}'`), `1.0.40: diagnóstico ${kind}`)
+}
+check(mapView.includes('requestAnimationFrame'), '1.0.40: pendiente se aplica en primer frame visible')
+check(adminPanel.includes('mapa creado, visibilidad'), '1.0.40: Administración describe diagnóstico completo')
+check(mapStyle.includes('highway|settlement'), '1.0.40: nombres highway recoloreados en oscuro')
+check(mapStyle.includes("layer.id === 'natural_earth'"), '1.0.40: relieve Natural Earth oculto en oscuro')
+check(adminPanel.includes('slice(-20)'), '1.0.40: diagnóstico muestra 20 marcas')
 if (failures > 0) {
   console.error(`\n${failures} comprobación(es) fallaron`)
   process.exit(1)
 }
-console.log('OK: estilo PULSO claro/oscuro válido (base Liberty vendorizada, cero Mapbox)')
-
+console.log('OK: estilo PULSO claro/oscuro válido + regresión 1.0.40 Liberty directo (cero Mapbox)')

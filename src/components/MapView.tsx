@@ -1,9 +1,9 @@
 // Mapa deportivo de PULSO con MapLibre GL.
-// - Fondo principal: estilo PULSO generado localmente desde la base
-//   OpenFreeMap Liberty vendorizada (lib/map/): Deportivo claro marfil
-//   sigue el tema de la app y «Oscuro ciruela» es el mismo vector
-//   siempre oscuro. Sin token, sin reintentos a otro proveedor y sin
-//   descargar el JSON del estilo al abrir: entra directo al mapa final.
+// - Fondo principal 1.0.40: Liberty URL directo (el respaldo que sí
+//   cargaba antes de eliminar Mapbox) + applyPulsoPaint tras
+//   style.load. Deportivo sigue el tema; «Oscuro ciruela» usa la
+//   misma URL con paleta oscura. Estilo generado tras bandera
+//   apagada hasta validar en A56. Sin token.
 // - Carga no bloqueante: pastilla pequeña «Cargando calles…» abajo a
 //   la izquierda que se apaga con el primer tile real (sourcedata con
 //   tile); controles y atribución sólidos desde el inicio.
@@ -21,9 +21,9 @@
 //   grabando, ese único reintento espera a verse o a terminar.
 // - 3D REAL: pitch y bearing de verdad, botones 2D/3D, brújula y
 //   gestos táctiles. Edificios 2D con pitch 0; extrusión solo pitch>0.
-// - Se crea UNA vez al hacerse visible por primera vez y se destruye
-//   al desmontar. Oculto no descarga tiles: sin easeTo/fitBounds ni
-//   setStyle (setData de ruta sí); al volver se recentra.
+// - Se crea al montar, como antes de 21eed18; la visibilidad solo
+//   gobierna watchdog/reintentos/cámara, nunca la creación. Si el
+//   contenedor mide 0, primer rectángulo >0 o fallback a 1 s.
 // - Marcadores propios: inicio verde, destino con bandera y "Estás
 //   aquí" con punto azul pulsante, por encima de POI/etiquetas.
 // - Un error del mapa nunca toca el GPS, que vive fuera de este
@@ -34,7 +34,9 @@ import type { FeatureCollection } from 'geojson'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { CANCUN_CENTER } from '../lib/routes'
 import {
+  applyPulsoPaint,
   BASEMAP_KEY,
+  GENERATED_PULSO_STYLE_ENABLED,
   GUIDE_CASING_WIDTH,
   GUIDE_WIDTH,
   isVectorBasemap,
@@ -221,12 +223,11 @@ export default function MapView({
   onMapClick?: (p: MapPoint) => void
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
-  // Visibilidad real: Entrenar/Sesiones quedan montados ocultos y el
-  // mapa oculto no debe descargar tiles ni armar el watchdog. El mapa
-  // se crea al hacerse visible por primera vez (everVisible).
+  // Visibilidad real para watchdog/reintentos/cámara. Nunca bloquea
+  // la creación del mapa (regresión 1.0.37–1.0.39).
   const mapVisibleRef = useRef(false)
-  const [everVisible, setEverVisible] = useState(false)
-  const everVisibleRef = useRef(false)
+  const [mapCreatedTick, setMapCreatedTick] = useState(0)
+  const styleDataDiagAttemptRef = useRef(0)
   // Trabajo diferido mientras el mapa está oculto (otra pestaña o
   // app en segundo plano): el mapa oculto NO mueve la cámara
   // (easeTo/fitBounds descargarían tiles de otra zona) ni aplica
@@ -543,28 +544,47 @@ export default function MapView({
   // re-descargar tiles) y reposición de capas propias al cargar.
   function applyStyle(next: Basemap, opts: { keepTiles?: boolean; forceReload?: boolean } = {}) {
     const map = mapRef.current
-    // Vector→vector (Deportivo↔Oscuro ciruela, claro↔oscuro) comparte
-    // fuente: los tiles ya confirmados siguen valiendo y no se rearma
-    // el watchdog por un sourcedata que puede no volver a dispararse.
+    const prev = basemapRef.current
     const keepTiles = opts.keepTiles ||
-      (isVectorBasemap(basemapRef.current) && isVectorBasemap(next) && tilesConfirmedRef.current)
+      (isVectorBasemap(prev) && isVectorBasemap(next) && tilesConfirmedRef.current)
     basemapRef.current = next
     setBasemap(next)
     if (!keepTiles) {
       tileNetworkErrorCountRef.current = 0
       setStreetsVisibleBoth(false)
     }
-    if (!map) return
-    if (!isMapVisible()) {
-      // Oculto no se aplica estilo: setStyle descargaría tiles que
-      // nadie ve. Queda pendiente y se aplica al volver a visible;
-      // el estado (basemap) ya refleja la elección.
+    if (!map) {
+      // Nunca en silencio: queda pendiente y se fuerza la creación;
+      // el constructor ya nace con basemapRef = next.
       pendingStyleRef.current = { next, opts }
+      recordMapDiag('setstyle-pendiente', { attempt: attemptRef.current, note: `sin-mapa ${next}` })
+      setMapKey((k) => k + 1)
+      return
+    }
+    if (!isMapVisible()) {
+      pendingStyleRef.current = { next, opts }
+      recordMapDiag('setstyle-pendiente', { attempt: attemptRef.current, note: `oculto ${next}` })
       return
     }
     pendingStyleRef.current = null
+    // Vector→vector con Liberty URL: mismo estilo, solo repintar
+    // claro/oscuro sin recargar tiles ni perder la ruta.
+    if (!opts.forceReload && !GENERATED_PULSO_STYLE_ENABLED &&
+        isVectorBasemap(prev) && isVectorBasemap(next)) {
+      try {
+        if (map.isStyleLoaded()) applyPulsoPaint(map, isDarkMap())
+      } catch { /* style.load repinta */ }
+      recordMapDiag('setstyle-aplicado', { attempt: attemptRef.current, note: `paint ${next}` })
+      ensureOwnLayers(map)
+      applyBuildingPitch(map)
+      return
+    }
     try { map.setStyle(styleFor(next, darkThemeRef.current), opts.forceReload ? { diff: false } : undefined) } catch { /* noop */ }
+    recordMapDiag('setstyle-aplicado', { attempt: attemptRef.current, note: next })
     const restore = () => {
+      if (isVectorBasemap(basemapRef.current) && !GENERATED_PULSO_STYLE_ENABLED) {
+        try { applyPulsoPaint(map, isDarkMap()) } catch { /* style.load repinta */ }
+      }
       ensureOwnLayers(map)
       applyBuildingPitch(map)
     }
@@ -575,19 +595,23 @@ export default function MapView({
   // Al volver a ser visible: resize, estilo pendiente y recentrado
   // con el último movimiento de cámara pedido mientras estaba oculto.
   function flushPendingMapWork() {
-    const map = mapRef.current
-    if (!map || !isMapVisible()) return
-    try { map.resize() } catch { /* noop */ }
-    const pendingStyle = pendingStyleRef.current
-    if (pendingStyle) {
-      pendingStyleRef.current = null
-      applyStyle(pendingStyle.next, pendingStyle.opts)
-    }
-    const pendingCamera = pendingCameraRef.current
-    if (pendingCamera) {
-      pendingCameraRef.current = null
-      pendingCamera()
-    }
+    if (!isMapVisible()) return
+    // Primer frame visible: resize + estilo/cámara pendientes.
+    requestAnimationFrame(() => {
+      const map = mapRef.current
+      if (!map || !isMapVisible()) return
+      try { map.resize() } catch { /* noop */ }
+      const pendingStyle = pendingStyleRef.current
+      if (pendingStyle) {
+        pendingStyleRef.current = null
+        applyStyle(pendingStyle.next, pendingStyle.opts)
+      }
+      const pendingCamera = pendingCameraRef.current
+      if (pendingCamera) {
+        pendingCameraRef.current = null
+        pendingCamera()
+      }
+    })
   }
   function showOfflineNotice() {
     offlineFailedRef.current = true
@@ -720,7 +744,9 @@ export default function MapView({
     clearFallbackNotice()
     recordMapDiag('intento-inicio', {
       attempt: 1,
-      note: getStoredTileTemplate() ? 'plantilla' : 'tilejson',
+      note: GENERATED_PULSO_STYLE_ENABLED
+        ? (getStoredTileTemplate() ? 'plantilla' : 'tilejson')
+        : 'liberty-url',
     })
     applyStyle(target, { forceReload: true })
     if (!navigator.onLine) showOfflineNotice()
@@ -777,14 +803,18 @@ export default function MapView({
     const applyVisibility = (visible: boolean) => {
       const wasVisible = mapVisibleRef.current
       mapVisibleRef.current = visible
+      if (visible !== wasVisible) {
+        recordMapDiag('visibilidad', {
+          attempt: attemptRef.current,
+          note: `io=${visible ? 1 : 0} doc=${document.visibilityState} ${el.clientWidth}x${el.clientHeight}`,
+        })
+      }
       if (!visible) {
         pauseIncidentClock()
         clearStyleTimer()
         clearVectorRetryTimer()
         return
       }
-      everVisibleRef.current = true
-      setEverVisible(true)
       if (!wasVisible) {
         if (contextLostRef.current && mapRef.current) {
           // El contexto se perdió estando oculto: recrear ahora que
@@ -794,11 +824,7 @@ export default function MapView({
           setMapKey((k) => k + 1)
           return
         }
-        if (!mapRef.current) {
-          // Primera visibilidad (o creación diferida por estar
-          // oculto): el efecto de creación corre con everVisible.
-          setMapKey((k) => k + 1)
-        }
+        if (!mapRef.current) setMapKey((k) => k + 1)
         flushPendingMapWork()
         if (!maybeAutoRetry() && !tilesConfirmedRef.current) armWatchdog()
       }
@@ -818,16 +844,16 @@ export default function MapView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Crear el mapa al hacerse visible por primera vez (o de nuevo si
-  // se fuerza con mapKey tras pérdida de contexto WebGL). Oculto no
-  // descarga tiles: Entrenar/Sesiones montados en segundo plano no
-  // compiten por LTE ni batería.
+  // Crear el mapa al montar (como antes de 21eed18), nunca tras una
+  // compuerta de visibilidad. Si el contenedor mide 0 se espera el
+  // primer rectángulo >0, con fallback forzado a 1 s registrado.
   useEffect(() => {
     const el = containerRef.current
-    if (!el || mapRef.current || !everVisible) return
-    // Aunque ya fue visible una vez, si ahora está oculto no se crea
-    // (descargaría tiles): applyVisibility reintenta al volver a verse.
-    if (!isMapVisible()) return
+    if (!el || mapRef.current) return
+    let cancelled = false
+    let cleanupMap: (() => void) | null = null
+    const createMap = (forcedFallback = false) => {
+    if (cancelled || mapRef.current) return
     let map: maplibregl.Map
     try {
       map = new maplibregl.Map({
@@ -848,7 +874,11 @@ export default function MapView({
         touchPitch: true,
         touchZoomRotate: true,
       })
-    } catch {
+    } catch (err) {
+      recordMapDiag('constructor-error', {
+        attempt: attemptRef.current,
+        note: `${el.clientWidth}x${el.clientHeight} ${err instanceof Error ? err.message : 'error'}`,
+      })
       const probe = document.createElement('canvas')
       const hasGl = !!(probe.getContext('webgl') || probe.getContext('webgl2'))
       if (!hasGl) {
@@ -866,8 +896,17 @@ export default function MapView({
         recordMapDiag('style-load', { ms: incidentElapsedMs(), attempt: attemptRef.current })
         markProgress('style.load')
       }
+      if (isVectorBasemap(basemapRef.current) && !GENERATED_PULSO_STYLE_ENABLED) {
+        applyPulsoPaint(map, isDarkMap())
+      }
       ensureOwnLayers(map)
       applyBuildingPitch(map)
+    })
+    map.on('styledata', () => {
+      if (styleDataDiagAttemptRef.current !== attemptRef.current) {
+        styleDataDiagAttemptRef.current = attemptRef.current
+        recordMapDiag('styledata', { ms: incidentElapsedMs(), attempt: attemptRef.current })
+      }
     })
     map.on('load', () => ensureOwnLayers(map))
     // Solo un tile real confirma calles: apaga la pastilla, cancela el
@@ -935,6 +974,7 @@ export default function MapView({
         // en tiles con plantilla guardada → invalidarla y recargar
         // una vez por incidente ya con TileJSON, sin caer a satélite.
         if (
+          GENERATED_PULSO_STYLE_ENABLED &&
           (status === 404 || status === 410) &&
           !templateFallbackTriedRef.current &&
           getStoredTileTemplate()
@@ -998,17 +1038,21 @@ export default function MapView({
     recordMapDiag('intento-inicio', {
       attempt: 1,
       note: isVectorBasemap(basemapRef.current)
-        ? (getStoredTileTemplate() ? 'plantilla' : 'tilejson')
+        ? (GENERATED_PULSO_STYLE_ENABLED
+          ? (getStoredTileTemplate() ? 'plantilla' : 'tilejson')
+          : 'liberty-url')
         : 'satelite',
     })
     armWatchdog({ force: true })
     map.on('webglcontextlost', (e) => {
+      recordMapDiag('webglcontextlost', { ms: incidentElapsedMs(), attempt: attemptRef.current })
       const ev = e as unknown as { preventDefault?: () => void; originalEvent?: { preventDefault?: () => void } }
       try { ev.preventDefault?.(); ev.originalEvent?.preventDefault?.() } catch { /* noop */ }
       contextLostRef.current = true
       setContextLost(true)
     })
     map.on('webglcontextrestored', () => {
+      recordMapDiag('webglcontextrestored', { ms: incidentElapsedMs(), attempt: attemptRef.current })
       contextLostRef.current = false
       setContextLost(false)
       if (isMapVisible()) {
@@ -1025,12 +1069,23 @@ export default function MapView({
       onMapClickRef.current?.({ lat: e.lngLat.lat, lng: e.lngLat.lng })
     })
     mapRef.current = map
+    recordMapDiag('mapa-creado', {
+      attempt: attemptRef.current,
+      note: `${el.clientWidth}x${el.clientHeight}${forcedFallback ? ' fallback-1s' : ''}`,
+    })
+    recordMapDiag('setstyle-aplicado', {
+      attempt: attemptRef.current,
+      note: `constructor ${basemapRef.current}`,
+    })
+    if (pendingStyleRef.current?.next === basemapRef.current) pendingStyleRef.current = null
+    setMapCreatedTick((k) => k + 1)
     const ro = new ResizeObserver(() => {
-      // Resize solo visible: redimensionar oculto pediría tiles.
-      if (isMapVisible()) map.resize()
+      if (el.clientWidth > 0 && el.clientHeight > 0 && document.visibilityState === 'visible') {
+        map.resize()
+      }
     })
     ro.observe(el)
-    return () => {
+    cleanupMap = () => {
       ro.disconnect()
       clearStyleTimer()
       clearVectorRetryTimer()
@@ -1045,9 +1100,38 @@ export default function MapView({
       fittedRef.current = ''
       guideFitKeyRef.current = ''
     }
-    // Al hacerse visible y al forzar recreación (mapKey).
+    }
+    let waitRo: ResizeObserver | null = null
+    let fallbackTimer: number | null = null
+    if (el.clientWidth > 0 && el.clientHeight > 0) {
+      createMap()
+    } else {
+      recordMapDiag('visibilidad', {
+        attempt: attemptRef.current,
+        note: `contenedor-0 doc=${document.visibilityState} ${el.clientWidth}x${el.clientHeight}`,
+      })
+      waitRo = new ResizeObserver(() => {
+        if (el.clientWidth > 0 && el.clientHeight > 0) {
+          if (fallbackTimer !== null) window.clearTimeout(fallbackTimer)
+          waitRo?.disconnect()
+          createMap()
+        }
+      })
+      waitRo.observe(el)
+      fallbackTimer = window.setTimeout(() => {
+        waitRo?.disconnect()
+        createMap(true)
+      }, 1000)
+    }
+    return () => {
+      cancelled = true
+      waitRo?.disconnect()
+      if (fallbackTimer !== null) window.clearTimeout(fallbackTimer)
+      cleanupMap?.()
+    }
+    // Al montar y al forzar recreación (mapKey), sin mapCreatedTick.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mapKey, everVisible])
+  }, [mapKey])
 
   // Deportivo sigue el tema de la app: claro↔oscuro es el mismo
   // vector (misma fuente, tiles conservados), sin remontar el mapa ni
@@ -1142,10 +1226,10 @@ export default function MapView({
         moveCamera(() => map.fitBounds([[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]], { padding: 30, maxZoom: Math.max(15, zoomRef.current), duration: 400 }))
       }
     }
-    // everVisible/mapKey: al crear/recrear el mapa se repone la ruta
+    // mapCreatedTick/mapKey: al crear/recrear el mapa se repone la ruta
     // y se recentra ya visible, sin esperar al siguiente fix.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [points, guidePoints, drawPoints, follow, everVisible, mapKey])
+  }, [points, guidePoints, drawPoints, follow, mapCreatedTick, mapKey])
 
   // "Volver a la ruta": centrar el mapa en el punto de la guía más
   // cercano a ti (el botón está en GpsTracker, que sube focusKey).
@@ -1197,7 +1281,7 @@ export default function MapView({
       if (list.length === 1) moveCamera(() => map.easeTo({ center: [list[0].lng, list[0].lat], zoom: Math.max(zoomRef.current, 15), duration: 400 }))
       else moveCamera(() => map.fitBounds([[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]], { padding: 30, maxZoom: Math.max(15, zoomRef.current), duration: 400 }))
     }
-  }, [markers, mapKey, everVisible])
+  }, [markers, mapKey, mapCreatedTick])
 
   // 3D: inclinar a 55° y girar. Volver a 2D endereza (pitch 0, bearing 0).
   function toggle3d() {
@@ -1259,7 +1343,9 @@ export default function MapView({
       recordMapDiag('intento-inicio', {
         attempt: 1,
         note: isVectorBasemap(next)
-          ? (getStoredTileTemplate() ? 'plantilla' : 'tilejson')
+          ? (GENERATED_PULSO_STYLE_ENABLED
+            ? (getStoredTileTemplate() ? 'plantilla' : 'tilejson')
+            : 'liberty-url')
           : 'satelite',
       })
     }

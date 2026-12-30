@@ -169,13 +169,13 @@ export default function AdminPanel({
       <PulsoCard>
         <h3 className="mb-2 text-lg font-bold">🗺️ Diagnóstico del mapa</h3>
         <p className="mb-2 text-xs text-base-content/70">
-          Últimas marcas de carga de calles en este teléfono (pruebas): intento, estilo, primer tile, errores y tiempos. Sin ubicación ni secretos.
+          Últimas marcas del mapa en este teléfono (pruebas): mapa creado, visibilidad, estilo, primer tile, errores y tiempos. Sin ubicación ni secretos.
         </p>
         {mapDiag.length === 0 ? (
           <p className="text-sm text-base-content/70">Aún sin marcas: abre Entrenar o Sesiones y vuelve aquí.</p>
         ) : (
           <ul className="space-y-1">
-            {[...mapDiag].slice(-12).reverse().map((e, i) => (
+            {[...mapDiag].slice(-20).reverse().map((e, i) => (
               <li key={`${e.t}-${i}`} className="flex flex-wrap gap-x-2 text-xs text-base-content/80">
                 <span className="font-mono">{new Date(e.t).toLocaleTimeString('es-MX', { hour12: false })}</span>
                 <span className="font-bold text-base-content">{e.kind}</span>
